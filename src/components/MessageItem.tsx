@@ -1,7 +1,7 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import { renderMarkdown } from '../lib/markdown';
 import {
-  ui, continueReply, duplicateChat, deleteFrom, deleteMessage, deleteSwipe, editMessage, modelLabel, regenerate, swipe, useStore,
+  ui, continueReply, resumeReply, duplicateChat, deleteFrom, deleteMessage, deleteSwipe, editMessage, modelLabel, regenerate, swipe, useStore,
 } from '../store/store';
 import { activeSwipe, type Message } from '../types';
 import { ClicheChip, MessageCards, RewriteBox } from './MessageTools';
@@ -22,6 +22,7 @@ interface Props {
 export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }: Props) {
   const streaming = useStore((s) => s.streamingId === m.id);
   const busy = useStore((s) => !!s.streamingId);
+  const resuming = useStore((s) => !!s.resuming);
   const model = useStore((s) => s.models.find((x) => x.key === activeSwipe(m).modelKey));
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -100,6 +101,12 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
         <div className="msg-note">
           Stopped at a clean break because it ran well past your length setting.{' '}
           {isLast && <button className="small" disabled={busy} onClick={() => continueReply(m.id)}>Continue</button>}
+        </div>
+      )}
+      {sw.finishReason === 'interrupted' && !streaming && !resuming && (
+        <div className="msg-note">
+          The connection dropped before this reply finished (the app was probably in the background).{' '}
+          <button className="small" disabled={busy} onClick={() => resumeReply(m.id)}>{sw.content.trim() ? 'Continue' : 'Try again'}</button>
         </div>
       )}
       {sw.finishReason === 'length' && !streaming && (

@@ -439,3 +439,14 @@ details.section > summary { cursor: pointer; padding: 4px 0; }
 .src-tags .tag.dragging { opacity: .5; }
 .src-tags .tag.drop { outline: 2px solid var(--c-tags); }
 .tag-edit { width: auto; min-width: 4ch; padding: 1px 8px; border-radius: 999px; font-size: 13px; }
+
+/* Phones: fold the message box away for full-screen reading. */
+.composer-fold, .composer-mini { display: none; }
+@media (max-width: 860px) {
+  .composer-fold { display: inline-block; margin-left: auto; font-size: 13px; padding: 2px 4px; color: var(--muted); }
+  .composer-wrap.folded { display: none; }
+  .composer-mini { display: flex; align-items: center; gap: 8px; position: fixed; right: 14px; bottom: calc(14px + env(safe-area-inset-bottom)); z-index: 30; }
+  .composer-unfold { width: 48px; height: 48px; border-radius: 50%; font-size: 20px; padding: 0; background: var(--bg2); border: 1px solid var(--line); box-shadow: 0 2px 10px rgba(0,0,0,.25); opacity: .85; }
+  .composer-mini .stop { height: 36px; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
+  .composer-mini-note { background: var(--bg2); padding: 4px 8px; border-radius: 999px; border: 1px solid var(--line); }
+}

@@ -161,6 +161,16 @@ http.createServer(async (req, res) => {
     res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
     return res.end('data: [DONE]\n\n');
   }
+  // DROPME: the connection is cut mid-reply (a phone switching apps); HANGME: it goes silent and stays open.
+  if (/DROPME|HANGME/.test(String(last.content))) {
+    res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+    for (const c of ['The first half ', 'of the reply arrived']) {
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: c } }] })}\n\n`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    if (String(last.content).includes('DROPME')) return res.socket.destroy();
+    return;
+  }
   if (String(last.content).includes('LONG')) {
     res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'A story that was cut' } }] })}\n\n`);
