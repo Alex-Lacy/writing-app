@@ -485,8 +485,28 @@ export function sendMaxTokens(chat: Chat, ctx: BuildResult, s: State = get()) {
 /** True from Send until the reply starts streaming, so a double tap can't start two. */
 let starting = false;
 
+/**
+ * Whether a reply can be asked for with the story's model. If not, says why (and opens Settings
+ * when it's a missing key) and returns false. Checked before the text leaves the box, so a story
+ * with no usable model doesn't take the text in with no reply; it stays to send after picking one.
+ */
+export function readyToWrite(chat = currentChat()): boolean {
+  const model = modelFor(chat);
+  const provider = providerFor(model);
+  if (!model || !provider) {
+    set({ error: 'Pick a model first (Settings, then Models).' });
+    return false;
+  }
+  if (!provider.apiKey && /featherless|openai|openrouter/i.test(provider.baseUrl)) {
+    set({ error: `Add your API key for ${provider.name} in Settings.`, settingsOpen: true });
+    return false;
+  }
+  return true;
+}
+
 export async function send(text: string, attachments?: Attachment[]) {
   if (get().streamingId || starting) return;
+  if (!readyToWrite()) return;
   starting = true;
   try {
     await sendNow(text, attachments);
@@ -528,16 +548,9 @@ export async function generate(targetId?: string, opts: { continueId?: string; f
 async function generateNow(targetId?: string, opts: { continueId?: string; fromSend?: boolean } = {}) {
   const chat = currentChat();
   if (!chat || get().streamingId || get().waiting || (starting && !opts.fromSend)) return;
-  const model = modelFor(chat);
-  const provider = providerFor(model);
-  if (!model || !provider) {
-    set({ error: 'Pick a model first (Settings, then Models).' });
-    return;
-  }
-  if (!provider.apiKey && /featherless|openai|openrouter/i.test(provider.baseUrl)) {
-    set({ error: `Add your API key for ${provider.name} in Settings.`, settingsOpen: true });
-    return;
-  }
+  if (!readyToWrite(chat)) return;
+  const model = modelFor(chat)!;
+  const provider = providerFor(model)!;
 
   // Let a running side job finish (or stop a background one) so the plan's allowance is free.
   const busy = jobRunning();

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LENGTH_BUCKETS, LENGTH_ORDER, type LengthBucket } from '../context/length';
-import { cancelWait, currentChat, insertMessage, modelFor, send, stop, updateChat, useStore } from '../store/store';
+import { cancelWait, currentChat, insertMessage, modelFor, readyToWrite, send, stop, updateChat, useStore } from '../store/store';
 import type { Attachment, ThinkingMode } from '../types';
 import { readAttachment } from '../lib/attach';
 import { useDraft } from './useDraft';
@@ -34,6 +34,8 @@ export function Composer() {
 
   const submit = () => {
     if (streaming || waiting) return;
+    // No usable model: keep the text in the box (the error says why) instead of adding it with no reply.
+    if (!readyToWrite()) return;
     const t = text;
     const a = atts;
     setText('');
