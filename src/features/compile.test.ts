@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { crc32 } from '../lib/zip';
 import type { Message } from '../types';
 import { compileStory, toPlainText } from './compile';
-import { proofChunks, textHash } from './rewrite';
+import { proofChunks, textHash } from './proofread';
 
 const msg = (role: Message['role'], content: string): Message => ({ id: content, chatId: 'c', role, createdAt: 0, order: 0, activeSwipe: 0, swipes: [{ content, createdAt: 0 }] }) as Message;
 

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { fixCliches } from '../features/filter/filter';
 import { locate } from './messageHooks';
 import { hitKey, type Hit } from '../features/filter/rules';
-import { proofread, rewriteMessage, rewritePassage } from '../features/rewrite';
+import { proofread } from '../features/proofread';
+import { rewriteMessage, rewritePassage } from '../features/rewrite';
 import { ignoreCliches, ui, useStore } from '../store/store';
 import { nearest, reject, undo } from '../store/suggestions';
 import { activeSwipe, type Message } from '../types';
@@ -120,7 +121,7 @@ export function RewriteBox({ m }: { m: Message }) {
       />
       <div className="row">
         <button className="small" disabled={!!busy} onClick={() => run('rewrite')}>{busy === 'rewrite' ? 'Rewriting…' : 'Rewrite'}</button>
-        <button className="small ghost" disabled={!!busy} onClick={() => run('proofread')} title={m.role === 'user' ? 'Consistency, facts, spelling and grammar' : 'Consistency and facts against your notes and the story'}>
+        <button className="small ghost" disabled={!!busy} onClick={() => run('proofread')} title={`${m.role === 'user' ? 'Consistency with your Codex, notes and the story, plus spelling and grammar' : 'Consistency with your Codex, notes and the story'}, and how well it follows the story's Style modules`}>
           {busy === 'proofread' ? 'Checking…' : 'Proofread'}
         </button>
         {busy

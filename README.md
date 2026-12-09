@@ -49,7 +49,7 @@ Helper works through it with you (and can look things up on the series' wiki), p
 Retcon can use the note to fix just the recent scenes the model still reads word for word.
 
 **Per message**: Rewrite with your feedback (whole message as a new version, or a highlighted passage),
-Proofread (consistency and facts; grammar too on your own messages). Highlight text to get the toolbar.
+Proofread (continuity with your Codex, notes and earlier story, fixes to match your Style modules; grammar too on your own messages). Highlight text to get the toolbar.
 
 **Library**: shared Codex books (grouped by series, archive), Style modules, Global notes, Helpers.
 
