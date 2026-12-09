@@ -92,6 +92,10 @@ http.createServer(async (req, res) => {
     res.end('data: [DONE]\n\n');
   };
   // Side jobs, recognised by their system prompts.
+  if (sys.includes('# Looking things up') && JSON.stringify(j.messages.slice(1)).includes('Lilith')) {
+    if (String(last.content).startsWith('# Lookup results')) return reply(`Read it. ${sys.includes("This story's wikis") ? 'WIKIS-LISTED' : ''}\n\`\`\`changes\n[{"type":"codex-add","name":"Lilith","keys":["Lilith"],"text":"A student at the academy."}]\n\`\`\``);
+    return reply('Checking the LiL wiki.\n```lookup\n[{"tool":"search","wiki":"https://lessonsinlove.wiki/index.php?title=Main_Page","query":"Lilith"},{"tool":"read","wiki":"lessonsinlove.wiki","page":"Lilith"}]\n```');
+  }
   if (sys.includes('# Looking things up') && JSON.stringify(j.messages.slice(1)).includes('Yennefer')) {
     if (String(last.content).startsWith('# Lookup results')) return reply('From the wiki, Yennefer is a sorceress from Vengerberg.\n```changes\n[{"type":"codex-add","name":"Yennefer","keys":["Yennefer"],"text":"A sorceress from Vengerberg."}]\n```');
     return reply('Checking the wiki.\n```lookup\n[{"tool":"search","wiki":"witcher","query":"Yennefer"},{"tool":"read","wiki":"witcher","page":"Yennefer of Vengerberg"}]\n```');
