@@ -162,6 +162,21 @@ http.createServer(async (req, res) => {
       const w = q.match(/\b[A-Z][a-z]+\b/)?.[0];
       if (w) issues.push({ type: 'continuity', quote: w, problem: 'Name differs from the notes.', fix: w.toUpperCase() });
     }
+    // The author's note from the Rewrite box: "her eyes are green" against "blue eyes".
+    const note = String(last.content).match(/# The author's note: also check this\n([^\n]*)/)?.[1] ?? '';
+    const eyes = q.match(/blue eyes/);
+    if (eyes && /eyes are green/.test(note)) issues.unshift({ type: 'continuity', quote: eyes[0], problem: "Your note: her eyes are green.", fix: 'green eyes' });
+    // THINKSLOW: reasons for a few seconds first, so the progress line can be seen.
+    if (q.includes('THINKSLOW')) {
+      res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+      for (let i = 0; i < 30 && !res.destroyed; i++) {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: `Checking detail ${i} against the Codex. ` } }] })}\n\n`);
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify({ issues }) } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+      return res.end('data: [DONE]\n\n');
+    }
     // Wrapped in chatter and a fence, like thinking models often answer.
     return reply('Here is what I found:\n```json\n' + JSON.stringify({ issues }) + '\n```');
   }
