@@ -11,7 +11,7 @@
 // trigger word), and every Codex entry is sent when there's room: a detail can contradict an entry
 // whose trigger word isn't in the passage.
 import { budget, type Section } from '../ai/budget';
-import { parseJson, runJob } from '../ai/jobs';
+import { parseJson, runJob, type JobProgress } from '../ai/jobs';
 import { locate } from '../components/messageHooks';
 import { matchKey } from '../context/codex';
 import { countWords } from '../context/length';
@@ -19,6 +19,7 @@ import type { WireMessage } from '../providers/openai';
 import { updateChat, useStore } from '../store/store';
 import { addSuggestions } from '../store/suggestions';
 import { activeSwipe, type Chat, type CodexEntry } from '../types';
+import { create } from 'zustand';
 import { codexScore } from './helperContext';
 import { messagesOf, storyAround, type NewSuggestion } from './rewrite';
 import { setupParts } from './storyText';
@@ -38,9 +39,28 @@ export interface ProofreadOptions {
   thorough?: boolean;
   /** Suggest changes that bring the prose in line with the story's Style modules (default: on when any are). */
   style?: boolean;
+  /** Something extra to check, typed by the person (the Rewrite box's text). */
+  focus?: string;
   signal?: AbortSignal;
   label?: string;
+  /** Where a whole-story run is, for the progress line ("message 3 of 12, part 2 of 3"). */
+  step?: string;
 }
+
+// ---------- progress, so a slow check doesn't look stuck ----------
+
+export interface ProofLive {
+  chatId: string;
+  messageId: string;
+  phase: JobProgress['phase'] | 'queued';
+  /** The model's thinking so far. */
+  thoughts: string;
+  startedAt: number;
+  step?: string;
+}
+
+/** The check running now, and the thinking of the last one (kept until the next, not saved). */
+export const useProofLive = create<{ live?: ProofLive; last?: { chatId: string; messageId: string; thoughts: string; cards: number; at: number } }>(() => ({}));
 
 // ---------- reading the reply ----------
 
@@ -140,12 +160,13 @@ export interface ProofRequest {
 }
 
 /** The instructions: what to check and how to answer. */
-export function proofHead(o: { grammar: boolean; thorough: boolean; style: boolean; styleMax: number }): string {
+export function proofHead(o: { grammar: boolean; thorough: boolean; style: boolean; styleMax: number; focus?: boolean }): string {
   const steps = [
     `Continuity with the notes. For every character, place and object in the passage, find its Codex entry (and the Background, Canon updates and summary) and compare every concrete detail the passage states with it: appearance (hair colour and style, eye colour, height, build, scars, tattoos, clothing), age, names, nicknames and titles, pronouns, species, relationships, job or rank, abilities, possessions, where they live or come from, what they know. Any mismatch is an error, even a small one such as the wrong hair or eye colour. Canon updates are newer than everything else and win where they disagree.`,
     `Continuity with the story. Compare the passage with the story before and after it and the summary of earlier events: who is present and where, what already happened (or hasn't yet), injuries and deaths, time of day and how much time has passed, weather, objects that were lost, broken, given away or moved, what a character has or hasn't been told, promises and plans, and anything stated earlier that the passage now says differently.`,
   ];
   if (o.grammar) steps.push(`Spelling, grammar, punctuation and typos (doubled or missing words).${o.thorough ? " This is the final check before publishing, so be thorough, but leave deliberate style alone (dialect in dialogue, fragments, the author's punctuation habits)." : ''}`);
+  if (o.focus) steps.push('The author\'s own note (after the passage): check whatever it asks about with extra care, and report every place the passage goes against it.');
   if (o.style)
     steps.push(`Style. The Style modules in the notes are the author's own instructions for how the prose should read (tense, point of view, tone, pacing, sentence rhythm, what to show or avoid, words or habits to cut). Find up to ${o.styleMax} places where the passage clearly goes against one of them, and rewrite just that stretch (one or two sentences) so it follows the module while saying the same thing and keeping the facts. Pick the clearest, most useful ones; don't rewrite whole paragraphs or change what happens.`);
   return `You are a careful continuity editor and proofreader for a work of fiction. You check ONE passage (given last, in the person's message) against the story's notes and the story around it.
@@ -230,9 +251,10 @@ export async function proofread(chatId: string, messageId: string, range?: { fro
   const grammar = m.role === 'user' || !!o.thorough;
   const style = (o.style ?? true) && stylesOn(chat);
   const styleMax = o.thorough ? 4 : 6;
-  const head = proofHead({ grammar, thorough: !!o.thorough, style, styleMax });
+  const focus = o.focus?.trim();
+  const head = proofHead({ grammar, thorough: !!o.thorough, style, styleMax, focus: !!focus });
   const sections = proofSections(chat, a, style);
-  const task = `# THE PASSAGE TO CHECK\n<passage>\n${a.passage.trim()}\n</passage>\n\nCheck this passage now, against the Codex entries, the other notes and the story around it. Reply with the JSON only.`;
+  const task = `# THE PASSAGE TO CHECK\n<passage>\n${a.passage.trim()}\n</passage>\n\n${focus ? `# The author's note: also check this\n${focus}\n\n` : ''}Check this passage now, against the Codex entries, the other notes and the story around it. Reply with the JSON only.`;
   const want = Math.max(1500, Math.min(4000, Math.round(countWords(a.passage) * 2) + 800));
   const fit = (limit: number | undefined, scale: number): { messages: WireMessage[]; maxTokens: number; error?: string } => {
     const b = budget({ head, sections, turns: [{ role: 'user', content: task }], keepTurns: 1, reply: { want, floor: 900 }, limit, scale });
@@ -240,16 +262,45 @@ export async function proofread(chatId: string, messageId: string, range?: { fro
   };
   let issues: ProofIssue[] | undefined;
   let reply = '';
-  // One more try if the reply can't be read (cut off, or the model chatted instead of answering in JSON).
-  for (let tries = 0; issues === undefined && tries < 2; tries++) {
-    const res = await runJob({ job: 'proofread', chat, label: o.label ?? 'Proofreading', signal: o.signal, fit, messages: [], temperature: tries ? 0 : 0.2 });
-    reply = res.text;
-    issues = parseIssues(res.text);
-    if (issues === undefined && !res.text.trim() && res.reasoning.trim() && tries) throw new Error('The Proofread model spent its whole reply thinking and gave no answer. Try again, or pick another model for Proofread in Settings.');
+  // Thinking from every try, shown live and kept for "Its thinking" afterwards.
+  let thoughts = '';
+  const live: ProofLive = { chatId, messageId, phase: 'queued', thoughts: '', startedAt: Date.now(), step: o.step };
+  let painted = 0;
+  const paint = (force = false) => {
+    if (!force && Date.now() - painted < 400) return;
+    painted = Date.now();
+    useProofLive.setState({ live: { ...live } });
+  };
+  paint(true);
+  try {
+    // One more try if the reply can't be read (cut off, or the model chatted instead of answering in JSON).
+    for (let tries = 0; issues === undefined && tries < 2; tries++) {
+      const earlier = thoughts;
+      const res = await runJob({
+        job: 'proofread', chat, label: o.label ?? 'Proofreading', signal: o.signal, fit, messages: [], temperature: tries ? 0 : 0.2,
+        onProgress: (p) => {
+          const changed = p.phase !== live.phase;
+          live.phase = p.phase;
+          if (p.thoughts !== undefined) live.thoughts = earlier ? `${earlier}\n\n${p.thoughts}` : p.thoughts;
+          paint(changed);
+        },
+      });
+      if (res.reasoning.trim()) thoughts = earlier ? `${earlier}\n\n${res.reasoning}` : res.reasoning;
+      live.thoughts = thoughts;
+      reply = res.text;
+      issues = parseIssues(res.text);
+      if (issues === undefined && !res.text.trim() && res.reasoning.trim() && tries) throw new Error('The Proofread model spent its whole reply thinking and gave no answer. Try again, or pick another model for Proofread in Settings.');
+    }
+  } finally {
+    thoughts = thoughts || live.thoughts;
+    useProofLive.setState({ live: undefined, ...(thoughts.trim() ? { last: { chatId, messageId, thoughts, cards: 0, at: Date.now() } } : {}) });
   }
   if (issues === undefined) throw new Error(`The Proofread model's answer couldn't be read${reply ? `: "${reply.slice(0, 80).replace(/\s+/g, ' ')}${reply.length > 80 ? '…' : ''}"` : ''}. Try again, or pick another model for Proofread in Settings.`);
   const cards = issueCards(issues, content, from, to, { messageId, swipe: m.activeSwipe, max: o.thorough ? 30 : 16, styleMax });
-  return (await addSuggestions(chatId, cards)).length;
+  const added = (await addSuggestions(chatId, cards)).length;
+  const last = useProofLive.getState().last;
+  if (last?.messageId === messageId && last.chatId === chatId) useProofLive.setState({ last: { ...last, cards: added } });
+  return added;
 }
 
 // ---------- Whole story, before publishing ----------
@@ -322,9 +373,11 @@ export async function proofreadStory(chatId: string, include: 'story' | 'all', f
   try {
     for (const m of todo) {
       const text = activeSwipe(m).content;
-      for (const r of proofChunks(text)) {
+      const parts = proofChunks(text);
+      for (const [i, r] of parts.entries()) {
         if (proofAbort.signal.aborted) throw new DOMException('Stopped', 'AbortError');
-        cards += await proofread(chatId, m.id, r, { thorough: true, signal: proofAbort.signal, label: `Proofreading the story (${done + 1} of ${total})` });
+        const step = `message ${done + 1} of ${total}${parts.length > 1 ? `, part ${i + 1} of ${parts.length}` : ''}`;
+        cards += await proofread(chatId, m.id, r, { thorough: true, signal: proofAbort.signal, label: `Proofreading the story (${step})`, step });
         show({ cards });
       }
       checked[m.id] = textHash(text);

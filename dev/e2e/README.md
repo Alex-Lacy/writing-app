@@ -7,6 +7,7 @@ Set `CHROME` to your Chrome or Chromium binary if it isn't `/usr/bin/google-chro
 - `p2.mjs`: New story Helper, cards, Codex, suggested updates, Library, context view
 - `p3.mjs`: Cliché Filter, selection Rewrite, whole-message Rewrite, Proofread, Auto mode, Export
 - `proofhair.mjs`: Proofread catches a hair colour that contradicts a Codex entry, and offers a Style module fix
+- `proofprogress.mjs`: Proofread shows its progress and thinking, keeps the thinking after, and checks what you type in the box
 - `folders.mjs`: Codex folders from an imported lorebook, new / drag / rename / delete, a Helper move card with Undo
 - `attach.mjs`: image and text-file attachments
 - `thinkout.mjs`: a Helper that runs out of room while thinking keeps its thinking and can answer from it; Stop keeps it too
