@@ -2,6 +2,7 @@
 // The app can't call search sites from the browser (they block it), so it asks this relay:
 //   GET /?q=words   -> [{ title, url, snippet }]   (DuckDuckGo's plain HTML results)
 //   GET /?url=https://...  -> { title, text }      (a page's readable text)
+//   GET /?api=https://.../api.php?...  -> the wiki API's JSON, as it is (for wikis that don't allow browsers)
 // It stores nothing. Set ALLOWED_ORIGIN (e.g. https://alex-lacy.github.io) so only your app can use it.
 
 export default {
@@ -15,6 +16,7 @@ export default {
     try {
       if (u.searchParams.get('q')) return json(await search(u.searchParams.get('q')), cors);
       if (u.searchParams.get('url')) return json(await page(u.searchParams.get('url')), cors);
+      if (u.searchParams.get('api')) return new Response(await wikiApi(u.searchParams.get('api')), { headers: cors });
       return json({ ok: true, usage: '?q=search words  or  ?url=https://…' }, cors);
     } catch (e) {
       return json({ error: String(e.message || e) }, cors, 502);
@@ -45,6 +47,17 @@ export function parseResults(html) {
     out.push({ title: decode(m[2]), url, snippet: snippet ? decode(snippet) : '' });
   }
   return out;
+}
+
+/** Passes a MediaWiki API call through, read-only: only api.php, only JSON. */
+export async function wikiApi(url) {
+  const t = new URL(url);
+  if (!/^https?:$/.test(t.protocol) || !/\/api\.php$/.test(t.pathname)) throw new Error('Only wiki api.php addresses.');
+  if (!/^(query|parse)$/.test(t.searchParams.get('action') || '')) throw new Error('Only reading.');
+  t.searchParams.set('format', 'json');
+  const r = await fetch(t, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+  if (!r.ok) throw new Error(`The wiki answered ${r.status}.`);
+  return (await r.text()).slice(0, 3_000_000);
 }
 
 export async function page(url) {

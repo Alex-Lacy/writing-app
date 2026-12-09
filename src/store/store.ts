@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { normalizeChat, normalizeWriting, repo } from '../db/db';
 import { buildContext, textOf, writingBlocks, type BuildResult, type HistoryItem } from '../context/build';
 import { backstopCut, lengthBlocks } from '../context/length';
-import { CODEX_SCAN, CODEX_SHARE, codexBlocks, globalNotesBlocks, styleBlocks, tagsBlocks, summaryBlocks, triggeredEntries } from '../context/codex';
+import { CODEX_SCAN, CODEX_SHARE, codexBlocks, globalNotesBlocks, styleBlocks, tagsBlocks, summaryBlocks, triggeredEntries, canonBlocks, styleReminderBlocks } from '../context/codex';
 import { outlineBlocks } from '../context/outline';
 import { calibrate, currentCharsPerToken, setCharsPerToken } from '../context/tokens';
 import { friendlyError, streamChat, type ProviderError, type WireMessage } from '../providers/openai';
@@ -59,6 +59,7 @@ interface State {
   retconOpen?: { fromId?: string };
   compileOpen: boolean;
   syncOpen: boolean;
+  importOpen: boolean;
   /** Shown while a reply waits for a Helper or Proofread job to finish. */
   waiting?: string;
   /** A reply's connection dropped (usually the app went to the background); it picks up again once back. */
@@ -66,9 +67,9 @@ interface State {
   /** Phones: the message box folded away for full-screen reading. */
   composerHidden: boolean;
   /** A Helper reply in progress (kept here so closing the panel doesn't lose it), or its error. */
-  helperLive?: { chatId: string; helperId: string; text: string; error?: string; startedAt?: number; phase?: 'queued' | 'sent' | 'busy' | 'thinking' | 'writing' | 'looking'; reasoning?: number; doing?: string };
+  helperLive?: { chatId: string; helperId: string; text: string; error?: string; startedAt?: number; phase?: 'queued' | 'sent' | 'busy' | 'thinking' | 'writing' | 'looking'; reasoning?: number; thoughts?: string; doing?: string };
   /** The whole-story proofread (Export), shown wherever you are. */
-  storyProof?: import('../features/rewrite').StoryProof;
+  storyProof?: import('../features/proofread').StoryProof;
   /** A Helper replied while its tab wasn't showing. */
   helperDone?: { chatId: string; helperId: string };
 }
@@ -103,6 +104,7 @@ export const useStore = create<State>()(() => ({
   contextOpen: false,
   libraryOpen: false,
   compileOpen: false,
+  importOpen: false,
   syncOpen: typeof location !== 'undefined' && /pair=/.test(location.hash),
   focus: false,
   composerHidden: typeof localStorage !== 'undefined' && saved('ui:composerHidden') === '1',
@@ -413,10 +415,12 @@ export function buildFor(chat: Chat, msgs: Message[], opts: { continueLast?: boo
       ...globalNotesBlocks(s.settings.globalNotes, chat.globalNotes),
       ...writingBlocks(chat.writing),
       ...(chat.stylesOff ? [] : styleBlocks(s.settings.styles, chat.styleIds)),
+      ...(chat.stylesOff ? [] : styleReminderBlocks(s.settings.styles, chat.styleIds, chat.writing)),
       ...tagsBlocks(chat.tags),
       ...outlineBlocks(chat),
       ...codexBlocks(hits),
       ...summaryBlocks(chat.summary),
+      ...canonBlocks(chat.canon),
       ...lengthBlocks(chat.length),
     ],
     history,
@@ -912,4 +916,5 @@ export const ui = {
   openRetcon: (o?: { fromId?: string }) => set({ retconOpen: o }),
   openCompile: (open: boolean) => set({ compileOpen: open }),
   openSync: (open: boolean) => set({ syncOpen: open }),
+  openImport: (open: boolean) => set({ importOpen: open, sidebarOpen: false }),
 };

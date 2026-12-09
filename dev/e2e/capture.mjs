@@ -61,7 +61,7 @@ await p.locator('.helper select').selectOption({ label: 'Style editor' }).catch(
 await p.locator('.helper-input textarea').fill('Make me a style module for hardboiled noir narration: short sentences, concrete detail, no purple prose. Also suggest tags for this story.');
 await p.keyboard.press('Enter');
 await p.waitForTimeout(2500);
-const kind = (bd) => { const s = bd.messages[0]?.content ?? ''; return s.includes('```changes') ? 'helper' : s.includes('remove stock phrases') ? 'filter' : s.includes('revising a passage') ? 'rewrite' : s.includes('You proofread') ? 'proofread' : s.includes('maintain the notes') ? 'updates' : 'story'; };
+const kind = (bd) => { const s = bd.messages[0]?.content ?? ''; return s.includes('```changes') ? 'helper' : s.includes('remove stock phrases') ? 'filter' : s.includes('revising a passage') ? 'rewrite' : s.includes('continuity editor and proofreader') ? 'proofread' : s.includes('maintain the notes') ? 'updates' : 'story'; };
 fs.writeFileSync('process.env.OUT || 'bodies.json'', JSON.stringify(bodies.map((x) => ({ kind: kind(x), body: x })), null, 1));
 console.log(bodies.map(kind), errs);
 await b.close();

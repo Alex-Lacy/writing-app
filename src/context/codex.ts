@@ -1,4 +1,4 @@
-import type { CodexBook, CodexEntry, StyleModule, SummaryPart } from '../types';
+import type { Chat, CodexBook, WritingSettings, CodexEntry, StyleModule, SummaryPart } from '../types';
 import type { ContextBlock } from './build';
 import { estimateTokens } from './tokens';
 
@@ -95,4 +95,35 @@ export function tagsBlocks(tags: string[] | undefined): ContextBlock[] {
 /** Style modules switched on for a chat, right after Background. */
 export function styleBlocks(all: StyleModule[] | undefined, ids: string[] | undefined): ContextBlock[] {
   return (all ?? []).filter((m) => ids?.includes(m.id) && m.text.trim()).map((m, i) => ({ id: `style-${m.id}`, label: m.name, text: m.text.trim(), placement: { kind: 'top', order: 12 + i / 100 }, source: 'style' }));
+}
+
+/** Canon updates, right after Story so far: newer facts that win over anything older that disagrees. */
+export function canonBlocks(canon: Chat['canon']): ContextBlock[] {
+  const t = canon && !canon.off ? canon.text.trim() : '';
+  return t
+    ? [{ id: 'canon', label: 'Canon updates', text: `[Canon updates. These are true now. Where earlier story text, the story so far or the notes say otherwise, follow these from here on:\n${t}]`, placement: { kind: 'top', order: 32 }, source: 'canon' }]
+    : [];
+}
+
+/** A module's reminder: its own short text, else its first rules (up to ~50 words), without a "[Style: …]" heading. */
+export function reminderText(m: StyleModule): string {
+  if (m.reminder?.trim()) return m.reminder.trim().replace(/\s+/g, ' ');
+  const lines = m.text.split('\n').map((l) => l.trim()).filter((l) => l && !/^\[style:[^\]]*\]$/i.test(l));
+  const out: string[] = [];
+  let words = 0;
+  for (const l of lines) {
+    const w = l.split(/\s+/).length;
+    if (out.length && words + w > 50) break;
+    out.push(l.replace(/^[-*•]\s*/, ''));
+    words += w;
+  }
+  return out.join(' ').trim();
+}
+
+/** Style reminders for modules switched on with "remind near the reply": one short note where Steering goes. */
+export function styleReminderBlocks(all: StyleModule[] | undefined, ids: string[] | undefined, w: WritingSettings): ContextBlock[] {
+  const texts = (all ?? []).filter((m) => m.remind && ids?.includes(m.id)).map(reminderText).filter(Boolean);
+  return texts.length
+    ? [{ id: 'style-reminder', label: 'Style reminder', text: `[Style reminder, keep to this all the way through the reply: ${texts.join(' ')}]`, placement: { kind: 'depth', depth: Math.max(1, Math.floor(w.steeringDepth || 1)), mode: w.steeringMode === 'system' ? 'system' : 'inline' }, source: 'style' }]
+    : [];
 }

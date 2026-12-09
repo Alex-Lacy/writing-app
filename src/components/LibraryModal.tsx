@@ -2,6 +2,7 @@ import { noteGone } from '../sync/units';
 import { useState } from 'react';
 import { runJob } from '../ai/jobs';
 import { estimateTokens } from '../context/tokens';
+import { reminderText } from '../context/codex';
 import { BUILTIN_HELPERS } from '../features/starters';
 import { helpersList } from '../features/helper';
 import { uid } from '../lib/id';
@@ -122,6 +123,24 @@ function Styles() {
     }
   };
 
+  const shorten = async (m: StyleModule) => {
+    setBusy(true);
+    try {
+      const res = await runJob({
+        job: 'helper', chat, label: 'Writing a style reminder', maxTokens: 400, temperature: 0.3, think: false,
+        messages: [
+          { role: 'system', content: 'You turn writing-style instructions for an AI fiction writer into a reminder sent right before each reply. Pick the 2 to 4 rules that most change how it writes and that a writer drifts from over a long reply, and state them as terse imperatives in at most 45 words, on one line. Output only the reminder.' },
+          { role: 'user', content: m.text },
+        ],
+      });
+      setDraft((d) => (d && d.id === m.id ? { ...d, reminder: res.text.replace(/^["\[]|["\]]$/g, '').trim() } : d));
+    } catch (e) {
+      useStore.setState({ error: `Couldn't write the reminder: ${(e as Error).message}` });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <p className="muted small">
@@ -134,6 +153,7 @@ function Styles() {
           <div className="row" onClick={() => (open === m.id ? setOpen(undefined) : edit(m))}>
             <b className="grow">{m.name}</b>
             {m.defaultOn && <span className="chip">on in new stories</span>}
+            {m.remind && <span className="chip" title="A short reminder is also sent near the reply">reminds</span>}
             <span className="muted small">~{estimateTokens(m.text)} tokens</span>
           </div>
           {open === m.id && draft && (
@@ -141,6 +161,16 @@ function Styles() {
               <input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
               <textarea rows={10} value={draft.text} onChange={(e) => setDraft({ ...draft, text: e.target.value })} />
               <label className="switch small"><input type="checkbox" checked={!!draft.defaultOn} onChange={(e) => setDraft({ ...draft, defaultOn: e.target.checked })} /> Switch on in new stories</label>
+              <label className="switch small" title="In a long story the top of the prompt is far from the reply and fades. A short reminder is also sent next to Steering, which pulls much harder."><input type="checkbox" checked={!!draft.remind} onChange={(e) => setDraft({ ...draft, remind: e.target.checked })} /> Also remind near the reply (helps in long stories and long replies)</label>
+              {draft.remind && (
+                <div className="style-reminder">
+                  <textarea rows={2} value={draft.reminder ?? ''} placeholder={`Empty: sends its first rules, "${reminderText({ ...draft, reminder: '' }).slice(0, 90)}…"`} onChange={(e) => setDraft({ ...draft, reminder: e.target.value })} />
+                  <div className="row">
+                    <span className="muted small grow">~{estimateTokens(reminderText(draft))} tokens on every reply. One or two lines with the rules that matter most.</span>
+                    <button className="small ghost" disabled={busy || !draft.text.trim()} onClick={() => void shorten(draft)}>{busy ? 'Writing…' : 'Write it with AI'}</button>
+                  </div>
+                </div>
+              )}
               <div className="row">
                 <button className="small primary" onClick={() => { void save(styles.map((x) => (x.id === m.id ? draft : x))); setOpen(undefined); }}>Save</button>
                 <button className="small ghost" disabled={busy || !draft.text.trim()} onClick={() => condense(draft)}>{busy ? 'Condensing…' : 'Condense with AI'}</button>

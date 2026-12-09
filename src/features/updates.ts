@@ -4,6 +4,7 @@ import { notesFit, UPDATES_PARTS } from './helperContext';
 import { parseJson, runJob } from '../ai/jobs';
 import { countWords, LENGTH_ORDER, type LengthBucket } from '../context/length';
 import { repo } from '../db/db';
+import { normFolder } from '../context/folders';
 import { newEntry } from '../store/codexStore';
 import { codexBooksFor, DEFAULT_UPDATES_EVERY, replyHooks, updateChat, useStore } from '../store/store';
 import { reject, addSuggestions, OWN_BOOK } from '../store/suggestions';
@@ -11,7 +12,8 @@ import type { Chat, Message, StyleModule, Suggestion } from '../types';
 import { transcript } from './storyText';
 
 export type Proposal =
-  | { type: 'codex-add'; name: string; keys?: string[]; text: string; reason?: string }
+  | { type: 'codex-add'; name: string; keys?: string[]; text: string; folder?: string; reason?: string }
+  | { type: 'codex-move'; entries?: string[]; entry?: string; folder: string; reason?: string }
   | { type: 'codex-edit'; entry: string; text: string; keys?: string[]; reason?: string }
   | { type: 'codex-remove'; entry: string; reason?: string }
   | { type: 'background' | 'steering' | 'system' | 'title'; text: string; reason?: string }
@@ -20,6 +22,8 @@ export type Proposal =
   | { type: 'style-edit'; style: string; text: string; reason?: string }
   | { type: 'style-on' | 'style-off'; style: string; reason?: string }
   | { type: 'tags'; tags: string[]; reason?: string }
+  | { type: 'canon'; text: string; reason?: string }
+  | { type: 'summary-edit'; part: number; text: string; reason?: string }
   | { type: 'outline'; text: string; reason?: string };
 
 const SYSTEM = `You maintain the notes for a piece of fiction: a Background (always-true facts) and a Codex (entries for characters, places, items and rules, each with trigger words).
@@ -73,6 +77,9 @@ export async function checkForUpdates(chatId: string): Promise<number> {
   return (await addSuggestions(chat.id, cards)).length;
 }
 
+/** The card's "before": each entry and the folder it's in now. */
+export const moveBefore = (moves: { name: string; from: string }[]) => moves.map((m) => `${m.name} (${m.from || 'no folder'})`).join('\n');
+
 type NewSuggestion = Omit<Suggestion, 'id' | 'chatId' | 'status' | 'createdAt'>;
 
 /** Turns model proposals into suggestion cards, skipping duplicates and anything malformed. */
@@ -95,7 +102,8 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
         if (hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys?.length ? keys : hit.e.keys } }, before: hit.e.text, after: p.text, reason: p.reason });
       } else if (!pendingNames.has(p.name.toLowerCase())) {
         pendingNames.add(p.name.toLowerCase());
-        out.push({ source, target: { kind: 'codex-add', bookId: OWN_BOOK, entry: newEntry({ name: p.name.trim(), keys: keys?.length ? keys : [p.name.trim()], text: p.text }) }, before: '', after: p.text, reason: p.reason });
+        const folder = typeof p.folder === 'string' ? p.folder : undefined;
+        out.push({ source, target: { kind: 'codex-add', bookId: OWN_BOOK, entry: newEntry({ name: p.name.trim(), keys: keys?.length ? keys : [p.name.trim()], text: p.text, folder }) }, before: '', after: p.text, reason: p.reason });
       }
     } else if (p.type === 'codex-edit' && p.entry && p.text) {
       const hit = find(p.entry);
@@ -103,8 +111,23 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
     } else if (p.type === 'codex-remove' && p.entry) {
       const hit = find(p.entry);
       if (hit) out.push({ source, target: { kind: 'codex-remove', bookId: hit.b.id, entryId: hit.e.id }, before: hit.e.text, after: '', reason: p.reason });
+    } else if (p.type === 'codex-move' && typeof p.folder === 'string') {
+      // One card per destination folder; entries already there are skipped.
+      const to = normFolder(p.folder);
+      const names = [...(Array.isArray(p.entries) ? p.entries : []), ...(p.entry ? [p.entry] : [])].filter((n) => typeof n === 'string');
+      const moves = names.flatMap((n) => {
+        const hit = find(n);
+        const from = normFolder(hit?.e.folder);
+        return hit && from.toLowerCase() !== to.toLowerCase() ? [{ bookId: hit.b.id, entryId: hit.e.id, name: hit.e.name, from }] : [];
+      }).filter((m, i, all) => all.findIndex((x) => x.entryId === m.entryId) === i);
+      if (moves.length) out.push({ source, target: { kind: 'codex-move', moves }, before: moveBefore(moves), after: to, reason: p.reason });
     } else if ((p.type === 'background' || p.type === 'steering') && p.text && p.text.trim() !== chat.writing[p.type].trim()) {
       out.push({ source, target: { kind: p.type }, before: chat.writing[p.type], after: p.text, reason: p.reason });
+    } else if (p.type === 'summary-edit' && typeof p.text === 'string' && p.text.trim()) {
+      const old = chat.summary?.[Number(p.part) - 1];
+      if (old && old.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'summary', part: { ...old, id: newEntry().id, text: p.text.trim(), stale: false, createdAt: Date.now() }, replaces: [old.id] }, before: old.text, after: p.text.trim(), reason: p.reason });
+    } else if (p.type === 'canon' && typeof p.text === 'string' && p.text.trim() && p.text.trim() !== (chat.canon?.text ?? '').trim()) {
+      out.push({ source, target: { kind: 'canon' }, before: chat.canon?.text ?? '', after: p.text.trim(), reason: p.reason });
     } else if (p.type === 'system' && p.text && p.text.trim() !== chat.systemPrompt.trim()) {
       out.push({ source, target: { kind: 'system' }, before: chat.systemPrompt, after: p.text, reason: p.reason });
     } else if (p.type === 'title' && p.text && p.text.trim() !== chat.title) {

@@ -129,7 +129,10 @@ export interface RunJobOptions {
   think?: boolean;
   /** Builds the request for the model's window (limit in tokens, if known; scale corrects our
    * token estimate). Used instead of `messages` and `maxTokens`; an error stops the job. */
-  fit?: (limit: number | undefined, scale: number) => { messages: WireMessage[]; maxTokens: number; error?: string };
+  fit?: (limit: number | undefined, scale: number) => { messages: WireMessage[]; maxTokens: number; error?: string; promptTokens?: number };
+  /** Tokens set aside for thinking on top of the reply (default 4096). When the fitter reports the
+   * prompt's size, a thinking model also gets whatever else is free in the window. */
+  thinkRoom?: number;
   chat?: Chat;
   messages: WireMessage[];
   /** Shown in the status line while it runs. */
@@ -148,15 +151,27 @@ export interface JobProgress {
   phase: 'sent' | 'busy' | 'thinking' | 'writing';
   /** Characters of reasoning so far. */
   reasoning: number;
+  /** The reasoning so far, for showing it live. */
+  thoughts?: string;
 }
 
 /** No reply starting within this long (the provider queues busy models), or a stream going silent, ends the job. */
 const FIRST_BYTE_MS = 6 * 60_000;
 const SILENT_MS = 2 * 60_000;
 
+/** A ceiling on what a thinking job may ask for in all (thinking plus answer), whatever the window. */
+const MAX_THINKING_OUT = 24000;
+
 export interface JobResult {
   text: string;
   reasoning: string;
+  /** Why the model stopped: 'length' means it hit the reply limit (perhaps while still thinking). */
+  finish?: string;
+}
+
+/** A job that failed or was stopped carries what it had so far, so a caller can keep the thinking. */
+export interface JobPartial {
+  partial?: { text: string; reasoning: string };
 }
 
 const stoppers = new Map<string, AbortController>();
@@ -199,7 +214,7 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
       let fitTries = 0;
       let lastSent: WireMessage[] = [];
       const extra = () => ({ ...jobThinkingExtra(o.job, m, think), ...o.extra });
-      const thinkRoom = () => (m.thinking && (m.thinking === 'always' || think) ? 4096 : 0);
+      const thinkRoom = () => (m.thinking && (m.thinking === 'always' || think) ? (o.thinkRoom ?? 4096) : 0);
       let stalled = '';
       let timer: ReturnType<typeof setTimeout> | undefined;
       const watch = (ms: number, why: string) => {
@@ -218,11 +233,16 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
           watch(FIRST_BYTE_MS, `${m.provider.name} didn't start the reply within ${FIRST_BYTE_MS / 60_000} minutes (the model may be busy). Try again in a moment.`);
           const limit = knownLimit(m.modelId, m.contextLength);
           // Unknown window: assume a common plan size, so a Helper doesn't send everything it could.
-          const built = o.fit?.((limit ?? 32768) - thinkRoom(), scale);
+          const window = limit ?? 32768;
+          const built = o.fit?.(window - thinkRoom(), scale);
           if (built?.error) throw new Error(built.error);
-          const fit = built ? { messages: built.messages, maxOut: built.maxTokens + thinkRoom() } : fitRequest(o.messages, (o.maxTokens ?? 2048) + thinkRoom(), limit, scale);
+          // Thinking can run long and shares max_tokens with the answer, so a thinking model may use
+          // everything the prompt leaves free, not just the reply room plus the thinking allowance.
+          const spare = built?.promptTokens && thinkRoom() ? Math.min(MAX_THINKING_OUT, window - built.promptTokens - 600) : 0;
+          const fit = built ? { messages: built.messages, maxOut: Math.max(built.maxTokens + thinkRoom(), spare) } : fitRequest(o.messages, (o.maxTokens ?? 2048) + thinkRoom(), limit, scale);
           lastSent = fit.messages;
           if (!built && fit.maxOut < Math.min(1024, (o.maxTokens ?? 2048) + thinkRoom())) throw new Error(`This is too long for ${m.modelId.split('/').pop()}'s ${knownLimit(m.modelId, m.contextLength)?.toLocaleString()}-token window on your plan, even without the earlier conversation. Pick a model with a bigger window, or shorten the story's setup or Codex.`);
+          let finish: string | undefined;
           for await (const ev of streamChat(m.provider, m.modelId, fit.messages, { maxTokens: fit.maxOut, temperature: o.temperature ?? 0.5 }, step.signal, extra(), !!thinkRoom())) {
             watch(SILENT_MS, `The reply stopped arriving for ${SILENT_MS / 60_000} minutes, so it was ended. Try again.`);
             if (ev.type === 'moved') {
@@ -234,14 +254,15 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
               o.onProgress?.({ phase: 'writing', reasoning: reasoning.length });
             } else if (ev.type === 'reasoning') {
               reasoning += ev.text;
-              o.onProgress?.({ phase: 'thinking', reasoning: reasoning.length });
-            }
+              o.onProgress?.({ phase: 'thinking', reasoning: reasoning.length, thoughts: reasoning });
+            } else if (ev.type === 'done') finish = ev.finishReason;
           }
           clearTimeout(timer);
-          return { text: text.trim(), reasoning };
+          return { text: text.trim(), reasoning, finish };
         } catch (e) {
           clearTimeout(timer);
-          if (stalled) throw new Error(stalled);
+          const keep = <E>(err: E): E => Object.assign(err as object, { partial: { text, reasoning } }) as E;
+          if (stalled) throw keep(new Error(stalled));
           const ce = !text && !abort.signal.aborted ? contextError((e as Error).message ?? '') : undefined;
           if (ce && fitTries++ < 2) {
             learnLimit(m.modelId, ce.limit);
@@ -251,7 +272,7 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
           }
           // Busy (another request is using the plan's allowance) or a dropped connection: wait and retry.
           const busy = (e as ProviderError).status === 429 || e instanceof TypeError;
-          if (!busy || text || attempt >= RETRY_WAITS.length || abort.signal.aborted) throw e;
+          if (!busy || text || attempt >= RETRY_WAITS.length || abort.signal.aborted) throw keep(e);
           running = undefined;
           o.onProgress?.({ phase: 'busy', reasoning: reasoning.length });
           await new Promise((r) => setTimeout(r, RETRY_WAITS[attempt++]));

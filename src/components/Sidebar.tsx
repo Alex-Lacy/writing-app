@@ -14,6 +14,7 @@ export function Sidebar() {
       <aside className={`sidebar${open ? ' open' : ''}`}>
         <div className="sidebar-top">
           <button className="primary wide" title="Starts a new story and opens the New story Helper. Or just start typing if you don't want help." onClick={async () => { await newChat(); ui.openHelper('helper-new-story'); }}>+ New story</button>
+          <button className="ghost wide small" title="Bring in a story written elsewhere or long ago (txt, md, docx, epub, html, SillyTavern chat), of any length" onClick={() => ui.openImport(true)}>⇪ Import story</button>
           <input placeholder="Find a story" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <nav className="chat-list">

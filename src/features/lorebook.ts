@@ -77,8 +77,10 @@ function anyShape(root: unknown): ImportedEntry[] {
   return best.map((e) => {
     const keys = asKeys(pick(e, KEYS));
     const name = pick(e, NAME);
+    // The other app's category or group becomes the entry's folder.
+    const folder = str(e.category) || str(e.group) || undefined;
     return {
-      entry: newEntry({ name: (typeof name === 'string' ? name.trim() : '') || keys[0] || 'Untitled', keys, text: String(pick(e, TEXT)).trim(), alwaysOn: e.constant === true || e.alwaysOn === true || undefined }),
+      entry: newEntry({ name: (typeof name === 'string' ? name.trim() : '') || keys[0] || 'Untitled', keys, text: String(pick(e, TEXT)).trim(), alwaysOn: e.constant === true || e.alwaysOn === true || undefined, folder }),
       category: str(e.category) || str(e.group) || 'Entries',
       off: e.enabled === false || e.disable === true || e.disabled === true,
     };
@@ -100,6 +102,7 @@ function fromNai(j: Obj): ImportedEntry[] {
         alwaysOn: e.forceActivation === true || undefined,
         // NovelAI's default is 400; each 100 either way is one step here.
         priority: Number.isFinite(budget) && budget !== 400 ? Math.round((budget - 400) / 100) || undefined : undefined,
+        folder: cat?.name,
       }),
       category: cat?.name ?? 'No category',
       off: e.enabled === false || cat?.enabled === false,
@@ -113,7 +116,7 @@ function fromTavern(entries: Obj): ImportedEntry[] {
     const keys = strs(e.key);
     const name = str(e.comment).trim() || keys[0] || 'Untitled';
     return {
-      entry: newEntry({ name, keys, text: str(e.content).trim(), alwaysOn: e.constant === true || undefined }),
+      entry: newEntry({ name, keys, text: str(e.content).trim(), alwaysOn: e.constant === true || undefined, folder: str(e.group).trim() || undefined }),
       category: str(e.group).trim() || 'No group',
       off: e.disable === true,
     };
@@ -143,7 +146,7 @@ export function mergeEntries(book: CodexBook, incoming: CodexEntry[], mode: Dupl
       entries.push(e);
       added++;
     } else if (mode === 'replace') {
-      entries = entries.map((x, k) => (k === i ? { ...e, id: x.id } : x));
+      entries = entries.map((x, k) => (k === i ? { ...e, id: x.id, folder: e.folder ?? x.folder } : x));
       replaced++;
     } else skipped++;
   }

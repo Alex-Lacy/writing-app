@@ -62,3 +62,15 @@ self.addEventListener('fetch', (e) => {
   // Built files have content hashes in their names, so a cached copy is always right.
   e.respondWith(caches.match(req, { ignoreVary: true }).then((hit) => hit || fetch(req)));
 });
+
+// The app's "new version available" banner asks for this before reloading, so the reload gets the
+// new version even when the network is too slow for the 4-second limit above.
+self.addEventListener('message', (e) => {
+  if (e.data?.type !== 'refresh') return;
+  e.waitUntil(
+    fetch('./', { cache: 'no-cache' })
+      .then(cachePage)
+      .catch(() => {})
+      .then(() => e.ports[0]?.postMessage('done')),
+  );
+});

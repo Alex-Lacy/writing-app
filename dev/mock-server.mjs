@@ -36,6 +36,9 @@ http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') return res.writeHead(204, cors).end();
     const w = (pipes[path] ??= {});
     if (req.method === 'POST') {
+      // Like the real piping server: one sender per path. A sender whose client gave up can linger
+      // (proxies in front of the relay don't always pass the hang-up on), which this mock mimics.
+      if (w.post) return res.writeHead(400, cors).end(`[ERROR] Another sender has been connected on '${path}'.\n`);
       let body = '';
       for await (const c of req) body += c;
       const deliver = (r) => { r.writeHead(200, cors).end(body); res.writeHead(200, cors).end('sent'); delete pipes[path]; };
@@ -80,6 +83,20 @@ http.createServer(async (req, res) => {
     res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
     return res.end('data: [DONE]\n\n');
   }
+  // THINKOUT: with thinking on, thinks until it hits max_tokens and never answers; with it off
+  // (answering from its notes), answers and says whether it was handed them.
+  if (JSON.stringify(j.messages).includes('THINKOUT')) {
+    res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+    if (j.chat_template_kwargs?.enable_thinking) {
+      for (let i = 0; i < 40; i++) res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: `Step ${i}: weighing which characters need entries. ` } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\n`);
+    } else {
+      const notes = sys.includes('# Your thinking so far') && sys.includes('Step 39');
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `Answer from notes: ${notes}. max_tokens=${j.max_tokens}` } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+    }
+    return res.end('data: [DONE]\n\n');
+  }
   // SLOWHELP in the last message streams slowly, to test closing the panel mid-reply.
   const slow = String(last.content).includes('SLOWHELP');
   const reply = async (text) => {
@@ -92,6 +109,14 @@ http.createServer(async (req, res) => {
     res.end('data: [DONE]\n\n');
   };
   // Side jobs, recognised by their system prompts.
+  if (String(last.content).includes('SUMMARYFIX')) {
+    const part1 = sys.match(/\[Part 1\] ([^\n]+)/)?.[1] ?? '';
+    return reply(`Part 1 still calls her hair silver.\n\`\`\`changes\n${JSON.stringify([{ type: 'summary-edit', part: 1, text: part1.replace('Mara', 'Mara (pink-haired)'), reason: 'New canon hair colour' }])}\n\`\`\``);
+  }
+  if (sys.includes('# Looking things up') && JSON.stringify(j.messages.slice(1)).includes('Lilith')) {
+    if (String(last.content).startsWith('# Lookup results')) return reply(`Read it. ${sys.includes("This story's wikis") ? 'WIKIS-LISTED' : ''}\n\`\`\`changes\n[{"type":"codex-add","name":"Lilith","keys":["Lilith"],"text":"A student at the academy."}]\n\`\`\``);
+    return reply('Checking the LiL wiki.\n```lookup\n[{"tool":"search","wiki":"https://lessonsinlove.wiki/index.php?title=Main_Page","query":"Lilith"},{"tool":"read","wiki":"lessonsinlove.wiki","page":"Lilith"}]\n```');
+  }
   if (sys.includes('# Looking things up') && JSON.stringify(j.messages.slice(1)).includes('Yennefer')) {
     if (String(last.content).startsWith('# Lookup results')) return reply('From the wiki, Yennefer is a sorceress from Vengerberg.\n```changes\n[{"type":"codex-add","name":"Yennefer","keys":["Yennefer"],"text":"A sorceress from Vengerberg."}]\n```');
     return reply('Checking the wiki.\n```lookup\n[{"tool":"search","wiki":"witcher","query":"Yennefer"},{"tool":"read","wiki":"witcher","page":"Yennefer of Vengerberg"}]\n```');
@@ -115,16 +140,48 @@ http.createServer(async (req, res) => {
   }
   if (sys.includes('maintain the notes for a piece of fiction'))
     return reply(JSON.stringify({ suggestions: [{ type: 'codex-add', name: 'Captain Rell', keys: ['Rell', 'captain'], text: 'Harbour captain; owes Mara a favour.', reason: 'New recurring character.' }] }));
+  if (sys.includes('You set up a story that was just imported'))
+    return reply(JSON.stringify({ suggestions: [{ type: 'background', text: 'Mara Voss, a detective, on a weekend at the beach with her friends. Third person, past tense.', reason: 'From the story.' }, { type: 'tags', tags: ['slice of life', 'beach episode', 'romance'] }, { type: 'title', text: 'Beach Weekend' }] }));
   if (sys.includes('You write recaps of a story'))
     return reply('Mara arrived at the harbour and met Captain Rell, who agreed to help her find the ship.');
+  if (sys.includes('```changes') && String(last.content).includes('FOLDERS')) {
+    // The Helper must see the folders and each entry's folder to file them.
+    const sees = sys.includes('Folders: Characters, Items, World') && sys.includes('folder: Characters');
+    return reply(`${sees ? 'I can see your folders.' : 'I cannot see folders.'} Mara belongs with the people.\n\n\`\`\`changes\n[{"type":"codex-move","entries":["Old docks"],"folder":"World/Places","reason":"group places"},{"type":"codex-add","name":"Pip","keys":["Pip"],"text":"A dock boy.","folder":"Characters/Minor"}]\n\`\`\``);
+  }
   if (sys.includes('```changes'))
     return reply('Here is a setup for your story.\n\n```changes\n[{"type":"title","text":"Harbour Lights"},{"type":"background","text":"Mara Voss, a detective, hunts a smuggler in a rain-soaked port city."},{"type":"steering","text":"[Tone: noir, tense. Third person, past tense.]"},{"type":"codex-add","name":"Captain Rell","keys":["Rell"],"text":"Harbour captain."},{"type":"length","value":"scene"},{"type":"tags","tags":["noir","tense","mystery"]}]\n```');
   if (sys.includes('You condense writing-style instructions')) return reply('Short version.');
   if (sys.includes('remove stock phrases')) return reply('{"fixes":[{"n":1,"text":"Cold went through her."}]}');
-  if (sys.includes('You proofread a passage')) {
-    const q = String(last.content).match(/# PASSAGE TO CHECK\n([\s\S]*?)\n\n# Story after/)?.[1] ?? '';
-    const w = q.match(/\b[A-Z][a-z]+\b/)?.[0];
-    return reply(JSON.stringify({ issues: w ? [{ quote: w, problem: 'Name differs from the notes.', fix: w.toUpperCase() }] : [] }));
+  if (sys.includes('continuity editor and proofreader')) {
+    const q = String(last.content).match(/<passage>\n([\s\S]*?)\n<\/passage>/)?.[1] ?? '';
+    const issues = [];
+    // HAIRCHECK: a passage that gives Mara red hair against a Codex entry that says black.
+    const hair = q.match(/red hair/);
+    if (hair && /hair is (jet )?black/.test(sys)) issues.push({ type: 'continuity', quote: hair[0], problem: 'Codex (Mara): her hair is black.', fix: 'black hair' });
+    const sudden = q.match(/[^.!?]*\bsuddenly\b[^.!?]*[.!?]/);
+    if (sudden && sys.includes('Style modules switched on') && sys.includes('Style. The Style modules')) issues.push({ type: 'style', quote: sudden[0].trim(), problem: 'Style (No "suddenly"): cut the word.', fix: sudden[0].trim().replace(/\s*\bsuddenly\b/, '') });
+    if (!issues.length) {
+      const w = q.match(/\b[A-Z][a-z]+\b/)?.[0];
+      if (w) issues.push({ type: 'continuity', quote: w, problem: 'Name differs from the notes.', fix: w.toUpperCase() });
+    }
+    // The author's note from the Rewrite box: "her eyes are green" against "blue eyes".
+    const note = String(last.content).match(/# The author's note: also check this\n([^\n]*)/)?.[1] ?? '';
+    const eyes = q.match(/blue eyes/);
+    if (eyes && /eyes are green/.test(note)) issues.unshift({ type: 'continuity', quote: eyes[0], problem: "Your note: her eyes are green.", fix: 'green eyes' });
+    // THINKSLOW: reasons for a few seconds first, so the progress line can be seen.
+    if (q.includes('THINKSLOW')) {
+      res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+      for (let i = 0; i < 30 && !res.destroyed; i++) {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: `Checking detail ${i} against the Codex. ` } }] })}\n\n`);
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: JSON.stringify({ issues }) } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+      return res.end('data: [DONE]\n\n');
+    }
+    // Wrapped in chatter and a fence, like thinking models often answer.
+    return reply('Here is what I found:\n```json\n' + JSON.stringify({ issues }) + '\n```');
   }
   // SLOWREWRITE in the instruction streams a rewrite slowly, to test stopping it.
   if (sys.includes('revising one') && String(last.content).includes('SLOWREWRITE')) {

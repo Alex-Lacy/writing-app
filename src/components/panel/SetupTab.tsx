@@ -24,7 +24,7 @@ function StyleToggles() {
       {styles.map((m) => (
         <label key={m.id} className="switch small" title={m.text.slice(0, 300)}>
           <input type="checkbox" checked={ids.includes(m.id)} onChange={(e) => updateChat({ styleIds: e.target.checked ? [...ids, m.id] : ids.filter((x) => x !== m.id) })} />
-          {m.name} <span className="muted">~{estimateTokens(m.text)} tokens</span>
+          {m.name} <span className="muted">~{estimateTokens(m.text)} tokens{m.remind ? ', reminded near the reply' : ''}</span>
         </label>
       ))}
       <button className="small ghost" onClick={() => ui.openLibrary(true)}>Edit in the Library</button>
@@ -114,6 +114,16 @@ export function SetupTab() {
         <div className="fold-body">
         <p className="muted small">Always sent, at the top. For what's always true: premise, characters, setting, style.</p>
         <textarea rows={7} value={w.background} onChange={(e) => setW({ background: e.target.value })} placeholder="Story premise, characters, setting, style…" />
+        </div>
+      </div>
+
+      <div className={`wt-block src-canon${chat.canon?.off ? ' off' : ''}`}>
+        <FoldHead id="canon" text={chat.canon?.text ?? ''}>
+          <label className="wt-on" title="Send Canon updates (switch off to keep the text but leave it out)"><input type="checkbox" checked={!chat.canon?.off} onChange={(e) => updateChat({ canon: { text: chat.canon?.text ?? '', off: !e.target.checked || undefined } })} /> <b>Canon updates</b></label> <em className="muted small">~{estimateTokens(chat.canon?.text ?? '')} tokens</em>
+        </FoldHead>
+        <div className="fold-body">
+        <p className="muted small">Usually empty. The <button className="link small" onClick={() => ui.openHelper('helper-canon')}>Canon update Helper</button> brings newer canon into the Codex entries and the story summary instead. Use this only for changes neither can carry: sent after the story so far, and it wins over older text.</p>
+        <textarea rows={4} value={chat.canon?.text ?? ''} onChange={(e) => updateChat({ canon: { ...chat.canon, text: e.target.value } })} placeholder="Emilia: knows about her past now; no longer wears the pendant.&#10;Roswaal: …" />
         </div>
       </div>
 

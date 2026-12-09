@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { fixCliches } from '../features/filter/filter';
 import { locate } from './messageHooks';
 import { hitKey, type Hit } from '../features/filter/rules';
-import { proofread, rewriteMessage, rewritePassage } from '../features/rewrite';
+import { proofread } from '../features/proofread';
+import { LastProofThinking, ProofProgress } from './ProofProgress';
+import { rewriteMessage, rewritePassage } from '../features/rewrite';
 import { ignoreCliches, ui, useStore } from '../store/store';
 import { nearest, reject, undo } from '../store/suggestions';
 import { activeSwipe, type Message } from '../types';
@@ -84,7 +86,7 @@ export function RewriteBox({ m }: { m: Message }) {
     const stop = (stopper.current = new AbortController());
     try {
       if (what === 'proofread') {
-        const n = await proofread(chatId, m.id, part, { signal: stop.signal });
+        const n = await proofread(chatId, m.id, part, { signal: stop.signal, focus: feedback });
         if (!n) setNote('No problems found.');
         else ui.openRewrite(undefined);
       } else if (part) {
@@ -108,7 +110,7 @@ export function RewriteBox({ m }: { m: Message }) {
       {quote && <blockquote className="rewrite-quote">{quote.length > 400 ? `${quote.slice(0, 400)}…` : quote}</blockquote>}
       <textarea
         autoFocus rows={3} value={feedback} onChange={(e) => setFeedback(e.target.value)}
-        placeholder={part ? 'What should change? e.g. “less flowery”, “make her angrier”' : 'What should change? e.g. “slower, more dialogue”. Becomes a new version.'}
+        placeholder={part ? 'Rewrite: what should change? e.g. “less flowery”. Proofread: anything to check? e.g. “her eyes are green”' : 'Rewrite: what should change? e.g. “slower, more dialogue” (becomes a new version). Proofread: anything extra to check? (optional)'}
         onKeyDown={(e) => {
           // On touch screens Return is a new line; Rewrite is the button.
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia('(pointer: coarse)').matches) {
@@ -120,7 +122,7 @@ export function RewriteBox({ m }: { m: Message }) {
       />
       <div className="row">
         <button className="small" disabled={!!busy} onClick={() => run('rewrite')}>{busy === 'rewrite' ? 'Rewriting…' : 'Rewrite'}</button>
-        <button className="small ghost" disabled={!!busy} onClick={() => run('proofread')} title={m.role === 'user' ? 'Consistency, facts, spelling and grammar' : 'Consistency and facts against your notes and the story'}>
+        <button className="small ghost" disabled={!!busy} onClick={() => run('proofread')} title={`${m.role === 'user' ? 'Consistency with your Codex, notes and the story, plus spelling and grammar' : 'Consistency with your Codex, notes and the story'}, and how well it follows the story's Style modules. Anything typed in the box is checked too.`}>
           {busy === 'proofread' ? 'Checking…' : 'Proofread'}
         </button>
         {busy
@@ -128,6 +130,9 @@ export function RewriteBox({ m }: { m: Message }) {
           : <button className="small ghost" onClick={() => ui.openRewrite(undefined)}>Cancel</button>}
         {note && <span className="muted small">{note}</span>}
       </div>
+      <p className="muted tiny">Rewrite does what you type here. Proofread works without it (continuity, style{m.role === 'user' ? ', spelling and grammar' : ''}), and checks anything you type as well.</p>
+      {busy === 'proofread' && <ProofProgress chatId={chatId} messageId={m.id} />}
+      {!busy && note && <LastProofThinking chatId={chatId} messageId={m.id} />}
     </div>
   );
 }
@@ -159,6 +164,7 @@ export function MessageCards({ m }: { m: Message }) {
       )}
       {showFixed && fixed.map((x) => <SuggestionCard key={x.id} x={x} />)}
       {cards.length > 0 && <button className="chip" onClick={() => setOpen(!open)}>{cards.length} suggested edit{cards.length === 1 ? '' : 's'} {open ? '▾' : '▸'}</button>}
+      {open && cards.some((x) => x.source === 'proofread') && <LastProofThinking chatId={m.chatId} messageId={m.id} />}
       {open && cards.map((x) => <SuggestionCard key={x.id} x={x} />)}
     </div>
   );

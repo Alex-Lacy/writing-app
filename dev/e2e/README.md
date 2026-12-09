@@ -6,9 +6,15 @@ Set `CHROME` to your Chrome or Chromium binary if it isn't `/usr/bin/google-chro
 
 - `p2.mjs`: New story Helper, cards, Codex, suggested updates, Library, context view
 - `p3.mjs`: Cliché Filter, selection Rewrite, whole-message Rewrite, Proofread, Auto mode, Export
+- `proofhair.mjs`: Proofread catches a hair colour that contradicts a Codex entry, and offers a Style module fix
+- `proofprogress.mjs`: Proofread shows its progress and thinking, keeps the thinking after, and checks what you type in the box
+- `folders.mjs`: Codex folders from an imported lorebook, new / drag / rename / delete, a Helper move card with Undo
 - `attach.mjs`: image and text-file attachments
+- `thinkout.mjs`: a Helper that runs out of room while thinking keeps its thinking and can answer from it; Stop keeps it too
+- `knockstale.mjs`: "Sync now" still works when an earlier sync request is left waiting at the relay
 - `mobile.mjs`: phone layout screenshots
 - `background.mjs`: a reply whose connection is cut or left hanging (phone switching apps) picks up where it stopped; folding the message box on phones
 - `offline.mjs`: first launch offline (needs `npx vite preview --port 4173 --host localhost` on a build)
+- `update.mjs`: the "new version available" banner appears after a rebuild, and tapping it reloads into the new version with drafts kept (needs `vite preview` like `offline.mjs`)
 - `capture.mjs`: records the exact requests each side job sends (start the mock with `STORY_FILE=<a story>.txt`
   and type `LIVESTORY` to get that story back), for replaying against a real provider

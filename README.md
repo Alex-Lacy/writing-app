@@ -30,16 +30,26 @@ testing without spending credits.
 **Story panel (▤)**
 - **Setup**: Background (always sent), Steering (sent near the end, pulls hardest), Style modules, Story tags,
   Global notes switch, Auto-summary, generation settings
-- **Codex**: entries sent only when their names come up; each story has its own book, shared books live in the Library
-- **Helper**: built-in assistants (New story, Story setup, Plot ideas, Codex editor, Style editor) and your own; they propose
+- **Codex**: entries sent only when their names come up; each story has its own book, shared books live in the Library;
+  entries can be sorted into folders (and sub-folders), and the Codex editor Helper can suggest moving them between folders
+- **Helper**: built-in assistants (New story, Research, Story setup, Plot ideas, Codex editor, Canon update, Style editor) and your own; research ones read Wikipedia, Fandom and any other MediaWiki wiki you name; they propose
   changes as cards you accept
 - **Cliché Filter**: highlights stock AI phrases (100 rules, free), or rewrites the sentences they're in
   (Suggest / Auto); your own rules and word lists
 - **Suggestions**: every proposed change with before/after, Accept / Edit / Reject / Undo; suggested updates to
   the notes every ~1,500 words of new story
 
+**Import story** (sidebar): bring in a story of any length (txt, md, docx, epub, html, or a SillyTavern .jsonl chat).
+It's split into messages at scene breaks and chapter headings, then optionally caught up: the older parts are summarised
+until the rest fits the context, Background, tags and title are suggested as cards, and Codex entries are found part by part.
+
+**Canon updates** (Setup): what's true now where newer canon or a change of plan differs from the older story. Sent after
+the summary and wins over older text, so an old story can follow new canon without rewriting it. The **Canon update**
+Helper works through it with you (and can look things up on the series' wiki), proposing the note and Codex changes;
+Retcon can use the note to fix just the recent scenes the model still reads word for word.
+
 **Per message**: Rewrite with your feedback (whole message as a new version, or a highlighted passage),
-Proofread (consistency and facts; grammar too on your own messages). Highlight text to get the toolbar.
+Proofread (continuity with your Codex, notes and earlier story, fixes to match your Style modules; grammar too on your own messages). Highlight text to get the toolbar.
 
 **Library**: shared Codex books (grouped by series, archive), Style modules, Global notes, Helpers.
 

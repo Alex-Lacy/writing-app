@@ -11,13 +11,14 @@ src/
   providers/thinkSplitter.ts   splits inline <think> blocks out of streamed text
   context/build.ts       context pipeline: ContextBlocks + history -> messages within the token budget
   context/codex.ts       Codex triggers, and the blocks for Global notes, Style modules, Story tags, summary
+  context/folders.ts     Codex folders: paths on entries ("Characters/Minor"), rename / delete / list as a tree
   context/tokens.ts      token estimate, calibrated from the provider's real usage numbers
   ai/jobs.ts             side jobs (Helper, updates, summary, Proofread, rewrites, Cliché Filter):
                          one at a time, per-job models, retries on 429, always yield to the story reply
   store/store.ts         zustand store and core actions (send, generate, swipe, edit, delete), reply hooks
   store/suggestions.ts   suggestion cards: accept / edit / reject / undo for every kind of change
   store/codexStore.ts    Codex books: each story's own book, shared books in the Library
-  features/              helper, updates, summary, rewrite (Rewrite + Proofread), compile (Export),
+  features/              helper, updates, summary, rewrite, proofread, compile (Export),
                          filter/ (Cliché Filter rules, scanning, fixes), starters (built-in Helpers, Style modules)
   components/            UI; components/panel/ is the Story panel (Setup, Codex, Helper, Cliché Filter, Suggestions)
 ```
@@ -28,7 +29,8 @@ src/
 - **Context is a pipeline of blocks.** Everything injected is a `ContextBlock` with a placement: `top`
   (one leading system message, ordered: Global notes 5, Background 10, Style modules 12, Story tags 15,
   Codex 20, Story so far 30), `depth` (Steering, N messages from the end, as a system message or inline) or
-  `tail` (Length). History is fitted newest-first; the builder reports what it dropped.
+  `tail` (Length). Style modules marked "remind" also send a short reminder at Steering's depth.
+  History is fitted newest-first; the builder reports what it dropped.
 - **Every AI change is a card.** The Helper, suggested updates, auto-summary, Proofread, Rewrite and the
   Cliché Filter all produce `Suggestion`s with before/after. Nothing changes the story or notes until the
   person accepts (Cliché Filter Auto mode and later summary parts accept themselves, and stay undoable).

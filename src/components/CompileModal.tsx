@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { proofreadStory, stopStoryProofread, textHash } from '../features/rewrite';
+import { proofreadStory, stopStoryProofread, textHash } from '../features/proofread';
+import { LastProofThinking, ProofProgress } from './ProofProgress';
 import { activeSwipe } from '../types';
 import { compileStory, DEFAULT_COMPILE, download, fileName, toDocx, toPlainText, type CompileOptions } from '../features/compile';
 import { renderMarkdown } from '../lib/markdown';
@@ -76,7 +77,7 @@ function StoryProofSection({ include, onReview }: { include: CompileOptions['inc
     <details className="story-proof" open={!!run}>
       <summary><b>Proofread before publishing</b> <span className="muted small">{left ? `${left} of ${all.length} messages to check` : 'all messages checked'}</span></summary>
       <p className="muted small">
-        Checks every message for typos, spelling, grammar, punctuation and continuity slips (names, facts, who is where), with the story around it for context.
+        Checks every message for typos, spelling, grammar, punctuation and continuity slips (names, facts, who is where) against your Codex and notes, and suggests fixes to match your Style modules, with the story around it for context.
         Each message takes about a minute on the strong model, so a long story can take an hour; it runs in the background, so you can close this and keep reading.
         Fixes come as cards under each message and in Suggestions. Messages already checked and unchanged are skipped, so you can stop and carry on later.
       </p>
@@ -88,6 +89,7 @@ function StoryProofSection({ include, onReview }: { include: CompileOptions['inc
           {run.note && <span className="muted"> · {run.note}</span>}
         </p>
       )}
+      {run?.running ? <ProofProgress chatId={chat.id} /> : run && <LastProofThinking chatId={chat.id} />}
       <div className="row">
         {run?.running ? (
           <button onClick={stopStoryProofread}>Stop</button>

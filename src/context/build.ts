@@ -27,7 +27,7 @@ export type Placement =
   | { kind: 'tail' };
 
 /** Where a piece of context came from; drives colours in the context viewer. */
-export type Source = 'system' | 'global' | 'background' | 'style' | 'tags' | 'steering' | 'outline' | 'length' | 'codex' | 'summary' | 'user' | 'assistant' | 'other';
+export type Source = 'system' | 'global' | 'background' | 'style' | 'tags' | 'steering' | 'outline' | 'length' | 'codex' | 'summary' | 'canon' | 'user' | 'assistant' | 'other';
 
 export interface ContextBlock {
   id: string;
@@ -99,6 +99,7 @@ const tokensOf = (c: WireMessage['content']) =>
 const SOURCE_LABEL: Record<Source, string> = {
   system: 'System prompt',
   background: 'Background',
+  canon: 'Canon updates',
   'steering': 'Steering',
   outline: 'Outline',
   length: 'Length instruction',

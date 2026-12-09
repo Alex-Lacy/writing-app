@@ -25,7 +25,7 @@ await p.locator('.remote-row button').nth(0).click();
 await p.locator('.modal-head .icon').click();
 await p.getByRole('button', { name: '+ New story' }).click();
 await p.waitForSelector('.helper');
-await p.locator('.helper select').selectOption('helper-research');
+await p.locator('.helper select').first().selectOption('helper-research');
 await p.locator('.helper-input textarea').fill('Tell me about Yennefer');
 await p.keyboard.press('Enter');
 await p.waitForSelector('.helper .sg-card', { timeout: 30000 });

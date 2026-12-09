@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import qrcode from 'qrcode-generator';
-import { cleanCode, connect, connectPaired, knock, newCode, PIPE_DEFAULT, shareLocalAddress, SIGNAL_DEFAULT, type ConnectError, type Link } from '../sync/link';
+import { cleanCode, connect, connectPaired, knock, knockAnswered, newCode, PIPE_DEFAULT, shareLocalAddress, SIGNAL_DEFAULT, type ConnectError, type Link } from '../sync/link';
 import { forgetPair, guestServe, hostApply, hostCancel, hostReview, lastSnapshotAt, listPairs, me, onPairsChanged, savePair, undoLastSync, type Choice, type Pair } from '../sync/session';
 import { useIncoming } from '../sync/incoming';
 import { saveSettings, ui, useStore } from '../store/store';
@@ -13,7 +13,7 @@ type Stage =
   | { k: 'review'; r: Review; relayed?: boolean }
   | { k: 'applying' }
   | { k: 'done'; summary: string }
-  | { k: 'error'; message: string; details?: string; noLocal?: boolean };
+  | { k: 'error'; message: string; details?: string; noLocal?: boolean; midApply?: boolean };
 
 /** The code in a pairing link (the QR code opens the app with #pair=CODE). */
 const pairFromUrl = () => location.hash.match(/pair=([A-Z0-9-]+)/i)?.[1];
@@ -34,7 +34,7 @@ export function SyncModal() {
   const watch = (l: Link) => {
     l.onClose = () => {
       if (['review', 'applying', 'host', 'guest'].includes(stageNow.current.k))
-        setStage({ k: 'error', message: 'The connection to the other device was lost. Start the sync again on both devices.' });
+        setStage({ k: 'error', message: 'The connection to the other device was lost. Start the sync again on both devices.', midApply: stageNow.current.k === 'applying' });
     };
   };
   const [typed, setTyped] = useState('');
@@ -58,9 +58,17 @@ export function SyncModal() {
   };
 
 
-  const fail = useCallback((e: unknown) => {
+  /** Answering another device's sync: it may apply changes here at any point, so a failure can't promise nothing changed. */
+  const serving = useRef(false);
+  const fail = useCallback((e: unknown, midApply?: boolean) => {
+    midApply ||= serving.current;
+    serving.current = false;
     if ((e as Error).name === 'AbortError') return;
-    setStage({ k: 'error', message: (e as Error).message, details: (e as ConnectError).details, noLocal: (e as ConnectError).noLocal });
+    const err = e as ConnectError;
+    // Never fail silently: an error without words still says something and shows what it was.
+    const message = err?.message || 'The sync stopped without saying why. Make sure Writing Studio is open on both devices, then try again.';
+    const details = err?.details || (err?.message ? undefined : `Error: ${String(err?.name || e)}`);
+    setStage({ k: 'error', message, details, noLocal: err?.noLocal, midApply });
   }, []);
 
   const host = async () => {
@@ -88,7 +96,9 @@ export function SyncModal() {
     setStage({ k: 'guest', status: 'Looking for the other device…' });
     try {
       link.current = await connect(code, 'guest', { relay, turn, pipe, signal: abort.current.signal, onStatus: (status) => setStage({ k: 'guest', status }) });
+      serving.current = true;
       const summary = await guestServe(link.current, (status) => setStage({ k: 'guest', status }), (id, name) => void remember(id, name));
+      serving.current = false;
       setStage({ k: 'done', summary });
     } catch (e) {
       fail(e);
@@ -96,16 +106,20 @@ export function SyncModal() {
   }, [relay, turn, pipe, fail]);
 
   /** Asks a paired device to sync, through the relay, and shows the review here. */
+  const calling = useRef(false);
   const callPair = async (p: Pair) => {
-    if (pipe === false) return;
+    // A second press while one is under way would knock twice, and the relay turns the second away.
+    if (pipe === false || calling.current) return;
+    calling.current = true;
     abort.current = new AbortController();
     secret.current = p.secret;
     const signal = abort.current.signal;
     setStage({ k: 'guest', status: `Asking ${p.peerName} to sync…` });
     try {
-      const session = await knock(p.secret, (await me()).deviceId, p.peerId, { pipe, signal });
+      const session = await knock(p.secret, (await me()).deviceId, p.peerId, { pipe, signal, peerName: p.peerName });
       setStage({ k: 'guest', status: 'Connecting through the relay…' });
       link.current = await connectPaired(p.secret, session, 'host', { pipe, signal });
+      knockAnswered(p.peerId);
       watch(link.current);
       setStage({ k: 'guest', status: 'Connected. Comparing stories…' });
       const r = await hostReview(link.current);
@@ -113,27 +127,44 @@ export function SyncModal() {
       setStage({ k: 'review', r, relayed: true });
     } catch (e) {
       fail(e);
+    } finally {
+      calling.current = false;
     }
   };
 
   // A paired device asked to sync: answer it (unless a sync is already under way here).
+  // A newer knock takes over from one still waiting to connect: the older one may be a request the
+  // other device already gave up on, and its new request would otherwise be dropped while this
+  // device waits on the old one.
   const knocked = useIncoming((s) => s.knock);
+  const answering = useRef<string>(undefined);
   const idle = stage.k === 'start' || stage.k === 'done' || stage.k === 'error';
   useEffect(() => {
-    if (!knocked || !idle || pipe === false) return;
+    // Already answering this session (a leftover knock and a new one can carry the same session).
+    if (!knocked || pipe === false || answering.current === knocked.session) return;
+    const takeOver = !!answering.current && answering.current !== knocked.session;
+    if (!idle && !takeOver) return;
     useIncoming.getState().clear();
     if (Date.now() - knocked.at > 30_000) return;
+    if (takeOver) abort.current?.abort();
     const { pair, session } = knocked;
-    abort.current = new AbortController();
+    const ctl = (abort.current = new AbortController());
+    answering.current = session;
     secret.current = pair.secret;
     setStage({ k: 'guest', status: `${pair.peerName} asked to sync. Connecting…` });
     void (async () => {
       try {
-        link.current = await connectPaired(pair.secret, session, 'guest', { pipe, signal: abort.current!.signal });
-          const summary = await guestServe(link.current, (status) => setStage({ k: 'guest', status }), (id, name) => void remember(id, name));
+        link.current = await connectPaired(pair.secret, session, 'guest', { pipe, signal: ctl.signal });
+        answering.current = undefined;
+        serving.current = true;
+        const summary = await guestServe(link.current, (status) => setStage({ k: 'guest', status }), (id, name) => void remember(id, name));
+        serving.current = false;
         setStage({ k: 'done', summary });
       } catch (e) {
+        if (ctl.signal.aborted) return;
         fail(e);
+      } finally {
+        if (answering.current === session) answering.current = undefined;
       }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -164,7 +195,7 @@ export function SyncModal() {
       await remember(r.remote.deviceId, r.remote.deviceName);
       setStage({ k: 'done', summary });
     } catch (e) {
-      fail(e);
+      fail(e, true);
     }
   };
 
@@ -269,6 +300,7 @@ export function SyncModal() {
           {stage.k === 'error' && (
             <>
               <p className="error">{stage.message}</p>
+              <p className="small"><strong>{stage.midApply ? 'The sync may have stopped partway, so some stories may have been copied. A copy from before it was saved here, so "Undo it" in Sync can put this device back.' : 'Not synced: nothing was changed on either device.'}</strong></p>
               <pre className="small muted sync-details">{stage.details ? `${stage.details}\n` : ''}App version: {__BUILD__}</pre>
               <div className="row">
                 {stage.noLocal && !!navigator.mediaDevices?.getUserMedia && (

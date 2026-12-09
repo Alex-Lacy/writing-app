@@ -111,6 +111,13 @@ export interface Chat {
   outline?: { text: string; off?: boolean; check?: boolean; ahead?: number; /** When a beat is reached: move on by itself (default) or ask with a card. */ advance?: 'auto' | 'ask' };
   /** Cliché Filter settings for this chat. */
   filter?: FilterSettings;
+  /** Canon updates: what's true now where the source material (or the author's plan) changed since
+   * earlier parts were written. Sent after the summary, and wins over older story text. */
+  canon?: { text: string; off?: boolean };
+  /** Wikis the research Helpers use for this story, besides Wikipedia and Fandom (addresses). */
+  wikis?: string[];
+  /** Where an imported story came from (file name), shown in Import. */
+  importedFrom?: string;
 }
 
 // ---------- Style modules (reusable instruction blocks, toggled per chat) ----------
@@ -121,6 +128,10 @@ export interface StyleModule {
   text: string;
   /** Turned on in new chats. */
   defaultOn?: boolean;
+  /** Also send a short reminder near the reply (next to Steering), where it pulls harder in long stories. */
+  remind?: boolean;
+  /** The reminder's text; empty = the module's first few rules. */
+  reminder?: string;
 }
 
 // ---------- Codex (keyword-triggered entries) ----------
@@ -136,6 +147,8 @@ export interface CodexEntry {
   enabled: boolean;
   /** Higher wins when the Codex budget is full. Default 0. */
   priority?: number;
+  /** Folder inside its book, for organising only (never sent to the model). "A/B" nests B in A. */
+  folder?: string;
 }
 
 export interface CodexBook {
@@ -146,6 +159,8 @@ export interface CodexBook {
   /** Library grouping, e.g. a series or world. */
   series?: string;
   archived?: boolean;
+  /** Folders in this book, including empty ones (an entry's folder counts even if missing here). */
+  folders?: string[];
   entries: CodexEntry[];
   createdAt: number;
   updatedAt: number;
@@ -172,10 +187,13 @@ export type SuggestionTarget =
   | { kind: 'title' }
   | { kind: 'background' }
   | { kind: 'steering' }
+  | { kind: 'canon' }
   | { kind: 'length'; value: string }
   | { kind: 'codex-add'; bookId: string; entry: CodexEntry }
   | { kind: 'codex-edit'; bookId: string; entryId: string; entry: CodexEntry }
   | { kind: 'codex-remove'; bookId: string; entryId: string }
+  /** Moves entries into a folder (the card's text is the folder; '' is no folder). */
+  | { kind: 'codex-move'; moves: { bookId: string; entryId: string; name: string; from: string }[] }
   | { kind: 'summary'; part: SummaryPart; replaces?: string[] }
   | { kind: 'passage'; messageId: string; swipe: number; from: number; to: number }
   | { kind: 'style-add'; module: StyleModule }
@@ -189,7 +207,7 @@ export interface Suggestion {
   id: string;
   chatId: string;
   /** Who made it. */
-  source: 'helper' | 'updates' | 'summary' | 'proofread' | 'rewrite' | 'filter' | 'retcon';
+  source: 'helper' | 'updates' | 'summary' | 'proofread' | 'rewrite' | 'filter' | 'retcon' | 'import';
   /** Cards made together (one retcon), handled as a set. */
   group?: string;
   target: SuggestionTarget;
@@ -226,6 +244,10 @@ export interface HelperMessage {
   suggestionIds?: string[];
   /** A 'tool' message: the lookups that were run, with links. */
   lookups?: { label: string; sources: { title: string; url: string }[] }[];
+  /** What the Helper thought before replying (models that think first). */
+  reasoning?: string;
+  /** The reply didn't finish: it hit the length limit while thinking or while writing, was stopped, or failed. */
+  cut?: 'thinking' | 'writing' | 'stopped' | 'failed';
   createdAt: number;
 }
 
