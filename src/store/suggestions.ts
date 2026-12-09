@@ -5,12 +5,19 @@ import { repo } from '../db/db';
 import { uid } from '../lib/id';
 import type { Chat, CodexEntry, Message, Suggestion, SummaryPart } from '../types';
 import { parseTags } from '../context/codex';
+import { bookFolders, inFolder, matchFolder, normFolder, removeFolder, withFolder } from '../context/folders';
 import { moveMarker, parseOutline } from '../context/outline';
 import { ownBook, putBook } from './codexStore';
 import { saveSettings, updateChat, useStore } from './store';
 
 const get = useStore.getState;
 const set = useStore.setState;
+
+/** What Undo needs for a folder move: where each entry was, and folders the move created. */
+interface MoveUndo {
+  moved: { bookId: string; entryId: string; from: string; to: string }[];
+  made: { bookId: string; folder: string }[];
+}
 
 /** Suggestion target for "the story's own Codex" before that book exists. */
 export const OWN_BOOK = 'own';
@@ -105,8 +112,9 @@ async function acceptNow(id: string, edited?: string) {
     case 'codex-add': {
       const bid = await bookId(chat, t.bookId);
       const b = get().codex.find((b) => b.id === bid)!;
-      const entry: CodexEntry = { ...t.entry, text: after };
-      await putBook({ ...b, entries: [...b.entries, entry] });
+      const folder = t.entry.folder ? matchFolder(b, t.entry.folder) : '';
+      const entry: CodexEntry = { ...t.entry, text: after, folder: folder || undefined };
+      await putBook(withFolder({ ...b, entries: [...b.entries, entry] }, folder));
       undo = { bookId: bid, entryId: entry.id };
       break;
     }
@@ -119,6 +127,24 @@ async function acceptNow(id: string, edited?: string) {
       const entries = t.kind === 'codex-remove' ? b.entries.filter((e) => e.id !== t.entryId) : b.entries.map((e) => (e.id === t.entryId ? { ...e, name: t.entry.name, keys: t.entry.keys, text: after } : e));
       await putBook({ ...b, entries });
       undo = { bookId: b.id, entry: old, index: b.entries.indexOf(old) };
+      break;
+    }
+    case 'codex-move': {
+      // The card's text is the folder (Edit can change it). Entries deleted since are skipped.
+      const moved: MoveUndo['moved'] = [];
+      const made: MoveUndo['made'] = [];
+      for (const m of t.moves) {
+        const b = get().codex.find((b) => b.id === m.bookId);
+        const e = b?.entries.find((e) => e.id === m.entryId);
+        if (!b || !e) continue;
+        const to = matchFolder(b, after);
+        const had = bookFolders(b);
+        const next = await putBook(withFolder({ ...b, entries: b.entries.map((x) => (x.id === e.id ? { ...x, folder: to || undefined } : x)) }, to));
+        for (const f of bookFolders(next)) if (!had.includes(f)) made.push({ bookId: b.id, folder: f });
+        moved.push({ bookId: b.id, entryId: e.id, from: normFolder(e.folder), to });
+      }
+      if (!moved.length) return fail(x, t.moves.length > 1 ? 'those Codex entries no longer exist.' : 'that Codex entry no longer exists.');
+      undo = { moved, made } satisfies MoveUndo;
       break;
     }
     case 'summary': {
@@ -250,6 +276,19 @@ async function undoNow(id: string) {
       if (!b) break;
       const rest = b.entries.filter((e) => e.id !== entry.id);
       await putBook({ ...b, entries: [...rest.slice(0, index), entry, ...rest.slice(index)] });
+      break;
+    }
+    case 'codex-move': {
+      // Put back only entries still where the card put them; a folder the card made goes if it's left empty.
+      const { moved, made } = u as MoveUndo;
+      for (const m of moved) {
+        const b = get().codex.find((b) => b.id === m.bookId);
+        if (b) await putBook(withFolder({ ...b, entries: b.entries.map((e) => (e.id === m.entryId && normFolder(e.folder) === m.to ? { ...e, folder: m.from || undefined } : e)) }, m.from));
+      }
+      for (const f of [...made].reverse()) {
+        const b = get().codex.find((b) => b.id === f.bookId);
+        if (b && !b.entries.some((e) => inFolder(e.folder, f.folder)) && !bookFolders(b).some((x) => x.startsWith(`${f.folder}/`))) await putBook(removeFolder(b, f.folder));
+      }
       break;
     }
     case 'summary': {

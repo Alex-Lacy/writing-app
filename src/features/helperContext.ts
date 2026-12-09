@@ -85,7 +85,7 @@ export function helperSections(r: HelperRequest): Section[] {
   };
   const out: Section[] = setupParts(r.chat, { stylesOff: true }).map((p) =>
     p.items
-      ? sec(p.id, p.label, '', { text: undefined, items: p.items.map((i) => ({ text: i.text, short: i.name, score: codexScore(i, latest, chatText, storyText.slice(-8000)) })) })
+      ? sec(p.id, p.label, '', { text: undefined, items: p.items.map((i) => ({ text: i.text, short: i.name || undefined, score: i.always ? 1000 : codexScore(i, latest, chatText, storyText.slice(-8000)) })) })
       : sec(p.id, p.label, p.text),
   );
   out.push(sec('story', 'Recent story (newest last)', storyText || '(No story written yet.)', { keepEnd: 'end' }));
@@ -136,7 +136,7 @@ export function notesFit(j: NotesJob) {
   // Only the parts the job's profile names (summaries leave out Canon updates: they recap what was written).
   const sections: Section[] = [
     ...setupParts(j.chat, { codex: j.codex, summary: false, stylesOff: false }).filter((p) => j.parts[p.id]).map((p) =>
-      p.items ? sec(p.id, `Current notes: ${p.label}`, { items: p.items.map((i) => ({ text: i.text, short: i.name, score: codexScore(i, '', '', material) })) }) : sec(p.id, `Current notes: ${p.label}`, { text: p.text }),
+      p.items ? sec(p.id, `Current notes: ${p.label}`, { items: p.items.map((i) => ({ text: i.text, short: i.name || undefined, score: i.always ? 1000 : codexScore(i, '', '', material) })) }) : sec(p.id, `Current notes: ${p.label}`, { text: p.text }),
     ),
     { id: 'material', label: j.material.label, text: j.material.text, keep: j.material.keep, floor: j.material.floor, keepEnd: 'end' },
   ];

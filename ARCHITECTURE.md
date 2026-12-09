@@ -11,6 +11,7 @@ src/
   providers/thinkSplitter.ts   splits inline <think> blocks out of streamed text
   context/build.ts       context pipeline: ContextBlocks + history -> messages within the token budget
   context/codex.ts       Codex triggers, and the blocks for Global notes, Style modules, Story tags, summary
+  context/folders.ts     Codex folders: paths on entries ("Characters/Minor"), rename / delete / list as a tree
   context/tokens.ts      token estimate, calibrated from the provider's real usage numbers
   ai/jobs.ts             side jobs (Helper, updates, summary, Proofread, rewrites, Cliché Filter):
                          one at a time, per-job models, retries on 429, always yield to the story reply

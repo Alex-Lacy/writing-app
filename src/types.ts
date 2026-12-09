@@ -141,6 +141,8 @@ export interface CodexEntry {
   enabled: boolean;
   /** Higher wins when the Codex budget is full. Default 0. */
   priority?: number;
+  /** Folder inside its book, for organising only (never sent to the model). "A/B" nests B in A. */
+  folder?: string;
 }
 
 export interface CodexBook {
@@ -151,6 +153,8 @@ export interface CodexBook {
   /** Library grouping, e.g. a series or world. */
   series?: string;
   archived?: boolean;
+  /** Folders in this book, including empty ones (an entry's folder counts even if missing here). */
+  folders?: string[];
   entries: CodexEntry[];
   createdAt: number;
   updatedAt: number;
@@ -182,6 +186,8 @@ export type SuggestionTarget =
   | { kind: 'codex-add'; bookId: string; entry: CodexEntry }
   | { kind: 'codex-edit'; bookId: string; entryId: string; entry: CodexEntry }
   | { kind: 'codex-remove'; bookId: string; entryId: string }
+  /** Moves entries into a folder (the card's text is the folder; '' is no folder). */
+  | { kind: 'codex-move'; moves: { bookId: string; entryId: string; name: string; from: string }[] }
   | { kind: 'summary'; part: SummaryPart; replaces?: string[] }
   | { kind: 'passage'; messageId: string; swipe: number; from: number; to: number }
   | { kind: 'style-add'; module: StyleModule }
