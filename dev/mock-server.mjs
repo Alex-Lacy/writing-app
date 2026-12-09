@@ -36,6 +36,9 @@ http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') return res.writeHead(204, cors).end();
     const w = (pipes[path] ??= {});
     if (req.method === 'POST') {
+      // Like the real piping server: one sender per path. A sender whose client gave up can linger
+      // (proxies in front of the relay don't always pass the hang-up on), which this mock mimics.
+      if (w.post) return res.writeHead(400, cors).end(`[ERROR] Another sender has been connected on '${path}'.\n`);
       let body = '';
       for await (const c of req) body += c;
       const deliver = (r) => { r.writeHead(200, cors).end(body); res.writeHead(200, cors).end('sent'); delete pipes[path]; };
