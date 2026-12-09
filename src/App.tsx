@@ -9,6 +9,7 @@ import { CompileModal } from './components/CompileModal';
 import { SyncModal } from './components/SyncModal';
 import { ImportStoryModal } from './components/ImportStoryModal';
 import { PairListener } from './components/PairListener';
+import { UpdateBanner } from './components/UpdateBanner';
 import { Sidebar } from './components/Sidebar';
 import { StoryPanel } from './components/panel/StoryPanel';
 import './features/updates';
@@ -78,6 +79,7 @@ export default function App() {
       {syncOpen && <SyncModal />}
       {importOpen && <ImportStoryModal />}
       <PairListener />
+      <UpdateBanner />
     </div>
   );
 }

@@ -462,3 +462,10 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 .helper-cut { color: var(--muted); border-left: 2px solid var(--line); padding: 2px 10px; margin: 6px 0; }
 .helper-cut p { margin: 0 0 6px; }
 .proof-progress p { margin: 6px 0 2px; }
+
+/* "A new version is available" — sits above everything at the bottom, clear of the home indicator. */
+.update-banner { position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 60; display: flex; align-items: center; gap: 2px; max-width: calc(100vw - 24px); background: var(--accent); color: var(--accent-fg); border-radius: 999px; box-shadow: 0 4px 18px rgba(0,0,0,.35); }
+.update-banner button { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.update-go { padding: 10px 6px 10px 18px; font-weight: 600; }
+.update-go:disabled { cursor: default; padding-right: 18px; }
+.update-later { padding: 10px 16px 10px 8px; font-size: 18px; line-height: 1; opacity: .8; }
