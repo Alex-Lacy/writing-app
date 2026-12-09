@@ -128,6 +128,10 @@ export interface StyleModule {
   text: string;
   /** Turned on in new chats. */
   defaultOn?: boolean;
+  /** Also send a short reminder near the reply (next to Steering), where it pulls harder in long stories. */
+  remind?: boolean;
+  /** The reminder's text; empty = the module's first few rules. */
+  reminder?: string;
 }
 
 // ---------- Codex (keyword-triggered entries) ----------

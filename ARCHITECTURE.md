@@ -29,7 +29,8 @@ src/
 - **Context is a pipeline of blocks.** Everything injected is a `ContextBlock` with a placement: `top`
   (one leading system message, ordered: Global notes 5, Background 10, Style modules 12, Story tags 15,
   Codex 20, Story so far 30), `depth` (Steering, N messages from the end, as a system message or inline) or
-  `tail` (Length). History is fitted newest-first; the builder reports what it dropped.
+  `tail` (Length). Style modules marked "remind" also send a short reminder at Steering's depth.
+  History is fitted newest-first; the builder reports what it dropped.
 - **Every AI change is a card.** The Helper, suggested updates, auto-summary, Proofread, Rewrite and the
   Cliché Filter all produce `Suggestion`s with before/after. Nothing changes the story or notes until the
   person accepts (Cliché Filter Auto mode and later summary parts accept themselves, and stay undoable).

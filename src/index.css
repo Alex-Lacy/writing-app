@@ -457,3 +457,5 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 .story-wikis { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; }
 .story-wikis .tag-chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px 1px 8px; border: 1px solid var(--line); border-radius: 999px; }
 .story-wikis input { flex: 1; min-width: 12em; padding: 3px 6px; }
+.style-reminder { margin: 4px 0 8px 22px; }
+.style-reminder textarea { width: 100%; }
