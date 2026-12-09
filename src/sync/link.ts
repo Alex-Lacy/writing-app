@@ -146,7 +146,7 @@ async function retry(go: () => Promise<Response>, signal: AbortSignal, tries = 6
     try {
       const r = await go();
       if (r.ok) return r;
-      if (r.status < 500 || i >= tries) throw new Error(`The relay answered ${r.status}.`);
+      if (r.status < 500 || i >= tries) throw new Error(`The relay answered ${r.status}${await relayReason(r)}.`);
     } catch (e) {
       if (signal.aborted || i >= tries || !(e instanceof TypeError)) throw e;
     }
@@ -489,20 +489,78 @@ export async function shareLocalAddress() {
 
 const knockUrl = (base: string, topic: string, to: string) => `${base.replace(/\/$/, '')}/${topic}-knock-${to}`;
 
+/** What the relay said along with an error status (piping servers explain in plain text). */
+async function relayReason(r: Response) {
+  const t = (await r.text().catch(() => '')).replace(/^\[ERROR\]\s*/, '').trim();
+  return t ? ` (${t.slice(0, 200)})` : '';
+}
+
+/**
+ * The relay holds a knock until the other device picks it up, and only one can wait on a path at
+ * a time: while one waits, another gets a 400. A knock from an earlier press (one that timed out,
+ * or was cut off by a reload) can linger there for a minute or two, so a press reuses the session
+ * of a knock it sent recently: if that knock is still waiting, it leads the other device to this
+ * same session. Kept across reloads.
+ */
+/** How long a knock counts as fresh: the listening side ignores ones over two minutes old. */
+const KNOCK_FRESH = 100_000;
+const pending = {
+  key: (peer: string) => `ws-knock-${peer}`,
+  get(peer: string): { session: string; at: number } | undefined {
+    try {
+      const v = JSON.parse(localStorage.getItem(this.key(peer)) || 'null');
+      return v && Date.now() - v.at < KNOCK_FRESH ? v : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  set(peer: string, v: { session: string; at: number } | undefined) {
+    try {
+      if (v) localStorage.setItem(this.key(peer), JSON.stringify(v));
+      else localStorage.removeItem(this.key(peer));
+    } catch {
+      /* private mode: no memory, retries still work */
+    }
+  },
+};
+/** The sync a knock asked for got going, so a later press starts a new session. */
+export const knockAnswered = (peer: string) => pending.set(peer, undefined);
+
 /** Asks a paired device to sync. Resolves with the session id once it has heard the knock. */
-export async function knock(secret: string, me: string, peer: string, o: { pipe?: string; signal?: AbortSignal; waitMs?: number } = {}): Promise<string> {
+export async function knock(secret: string, me: string, peer: string, o: { pipe?: string; signal?: AbortSignal; waitMs?: number; peerName?: string } = {}): Promise<string> {
   const { topic, key } = await keysFor(secret);
-  const session = Math.random().toString(36).slice(2, 12);
+  const earlier = pending.get(peer);
+  const { session, at } = earlier ?? { session: Math.random().toString(36).slice(2, 12), at: Date.now() };
+  pending.set(peer, { session, at });
   const stop = new AbortController();
   const t = setTimeout(() => stop.abort(), o.waitMs ?? 20_000);
   o.signal?.addEventListener('abort', () => stop.abort());
+  const body = await seal(key, { from: me, at, session });
+  let busy = '';
   try {
-    const r = await fetch(knockUrl(o.pipe || PIPE_DEFAULT, topic, peer), { method: 'POST', body: await seal(key, { from: me, at: Date.now(), session }), signal: stop.signal });
-    if (!r.ok) throw new Error(`The relay answered ${r.status}.`);
-    return session;
+    for (;;) {
+      const r = await fetch(knockUrl(o.pipe || PIPE_DEFAULT, topic, peer), { method: 'POST', body, signal: stop.signal });
+      if (r.ok) {
+        pending.set(peer, undefined);
+        return session;
+      }
+      const why = await relayReason(r);
+      // 400: an earlier knock is still waiting there. If it carries this session, the other device
+      // joins it when it picks that knock up, so go ahead and wait for it on the session.
+      if (r.status === 400 && earlier) return session;
+      if (r.status !== 400 && r.status < 500) throw new Error(`The relay answered ${r.status}${why}.`);
+      busy = why;
+      await new Promise((res) => setTimeout(res, 2000));
+      if (stop.signal.aborted) throw new DOMException('Timed out', 'AbortError');
+    }
   } catch (e) {
     if (o.signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
-    if (stop.signal.aborted) throw new Error("The other device didn't answer. Open Writing Studio there (it listens while it's open) and try again.");
+    const name = o.peerName || 'the other device';
+    if (stop.signal.aborted && busy)
+      throw new Error(`An earlier sync request to ${name} is still waiting at the relay, so this one couldn't get through. Open Writing Studio on ${name} (it picks the request up while it's open), or wait two minutes for the relay to drop it, then press Sync now again.`);
+    if (stop.signal.aborted) {
+      throw new Error(`${name[0].toUpperCase()}${name.slice(1)} didn't answer. Open Writing Studio there (it listens while it's open, so keep the tab open and the screen on), then press Sync now again.`);
+    }
     throw e;
   } finally {
     clearTimeout(t);
@@ -540,7 +598,7 @@ export async function connectPaired(secret: string, session: string, role: 'host
   const rc = new RelayChannel(o.pipe || PIPE_DEFAULT, `${topic}-${session}`, key, role);
   try {
     await new Promise<void>((res, rej) => {
-      const t = setTimeout(() => rej(new Error("Couldn't reach the other device through the relay.")), 60_000);
+      const t = setTimeout(() => rej(new Error("Couldn't reach the other device through the relay. Make sure Writing Studio is open on it (keep the tab open and the screen on), then press Sync now again.")), 60_000);
       rc.onmessage = (m) => m.data === 'hello' && (clearTimeout(t), res());
       rc.onclose = () => rej(new Error('The relay closed the connection.'));
       o.signal?.addEventListener('abort', () => rej(new DOMException('Cancelled', 'AbortError')));
