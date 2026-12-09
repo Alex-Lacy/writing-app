@@ -57,5 +57,18 @@ await p.locator('.meter').click();
 await p.waitForTimeout(300);
 const ctx = await p.locator('.modal').last().innerText().catch(() => '');
 console.log('context has canon:', ctx.includes('Canon updates'), '| story so far:', ctx.includes('Story so far'));
+// The Canon update Helper edits a summary part as a card.
+await p.keyboard.press('Escape');
+await p.locator('.modal-scrim').click({ position: { x: 5, y: 5 } }).catch(() => {});
+await p.locator('.panel-tabs button:has-text("Helper")').click();
+await p.locator('.helper select').first().selectOption('helper-canon');
+await p.locator('.helper-input textarea').fill('SUMMARYFIX please');
+await p.keyboard.press('Enter');
+await p.waitForSelector('.helper .sg-card', { timeout: 30000 });
+console.log('summary card:', (await p.locator('.helper .sg-card').first().innerText()).split('\n').slice(0, 1).join(''));
+await p.locator('.helper .sg-card button:has-text("Accept")').first().click();
+await p.waitForTimeout(400);
+await p.locator('.panel-tabs button:has-text("Setup")').click();
+console.log('part 1 now:', (await p.locator('.sum-part p.small').first().innerText()).slice(0, 60));
 console.log('errors:', errs);
 await b.close();

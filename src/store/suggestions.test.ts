@@ -80,6 +80,16 @@ describe('suggestions', () => {
     await undo(x.id);
     expect(chat().canon?.text).toBe('Old note');
   });
+  it('turns a Helper summary edit into a card that replaces that part, and undo puts it back', async () => {
+    await updateChat({ summary: [{ id: 'p1', messageIds: ['m1'], text: 'Emilia had silver hair.', createdAt: 0 }, { id: 'p2', messageIds: ['m2'], text: 'They reached the beach.', createdAt: 0 }] });
+    const cards = toSuggestions(chat(), [{ type: 'summary-edit', part: 1, text: 'Emilia had pink hair.' }, { type: 'summary-edit', part: 9, text: 'x' }], 'helper');
+    expect(cards).toHaveLength(1);
+    const [x] = await addSuggestions(chat().id, cards);
+    await accept(x.id);
+    expect(chat().summary?.map((p) => [p.messageIds[0], p.text])).toEqual([['m1', 'Emilia had pink hair.'], ['m2', 'They reached the beach.']]);
+    await undo(x.id);
+    expect(chat().summary?.map((p) => p.text)).toEqual(['Emilia had silver hair.', 'They reached the beach.']);
+  });
   it('creates the story Codex on the first accepted entry, and undo removes the entry', async () => {
     const e = entry({ id: 'e1', name: 'Rell', keys: ['Rell'], text: 'old' });
     const [x] = await addSuggestions(chat().id, [{ source: 'updates', target: { kind: 'codex-add', bookId: OWN_BOOK, entry: e }, before: '', after: 'Harbour captain' }]);

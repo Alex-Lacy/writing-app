@@ -122,7 +122,7 @@ export function SetupTab() {
           <label className="wt-on" title="Send Canon updates (switch off to keep the text but leave it out)"><input type="checkbox" checked={!chat.canon?.off} onChange={(e) => updateChat({ canon: { text: chat.canon?.text ?? '', off: !e.target.checked || undefined } })} /> <b>Canon updates</b></label> <em className="muted small">~{estimateTokens(chat.canon?.text ?? '')} tokens</em>
         </FoldHead>
         <div className="fold-body">
-        <p className="muted small">What's true now where it differs from the older story: newer canon, changed plans. Sent after the story so far and wins over older text, so you don't have to rewrite it. Short lines, by character; details go in their Codex entries. The <button className="link small" onClick={() => ui.openHelper('helper-canon')}>Canon update Helper</button> can write this and the Codex changes with you.</p>
+        <p className="muted small">Usually empty. The <button className="link small" onClick={() => ui.openHelper('helper-canon')}>Canon update Helper</button> brings newer canon into the Codex entries and the story summary instead. Use this only for changes neither can carry: sent after the story so far, and it wins over older text.</p>
         <textarea rows={4} value={chat.canon?.text ?? ''} onChange={(e) => updateChat({ canon: { ...chat.canon, text: e.target.value } })} placeholder="Emilia: knows about her past now; no longer wears the pendant.&#10;Roswaal: …" />
         </div>
       </div>

@@ -1,6 +1,7 @@
 # Web search for the Research Helper (optional)
 
-The Research Helper reads Wikipedia and Fandom wikis with no setup. For general web search, a web
+The Research Helper reads Wikipedia, Fandom and most other MediaWiki wikis with no setup. A few
+wikis don't let web pages read them directly; with this relay set up, the app reads those through it. For general web search, a web
 app needs a small relay, because search sites don't let web pages call them directly. This folder
 has one: a Cloudflare Worker that you run on your own free account. It stores nothing and nobody
 else runs it for you.
@@ -24,3 +25,6 @@ Cloudflare's free plan allows 100,000 requests a day, far more than research nee
 
 - `GET /?q=words` returns up to 10 results from DuckDuckGo's plain HTML page: title, link, snippet.
 - `GET /?url=https://…` returns a page's title and readable text.
+- `GET /?api=https://…/api.php?…` passes a read-only wiki API call through, for wikis that block browsers.
+
+If you set the relay up before wiki pass-through was added, paste the new `search-worker.js` in again.

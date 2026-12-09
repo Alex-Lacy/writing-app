@@ -5,10 +5,10 @@ import { parseJson, runJob, type JobPartial } from '../ai/jobs';
 import { cutText } from '../ai/budget';
 import { repo } from '../db/db';
 import { uid } from '../lib/id';
-import { useStore } from '../store/store';
+import { updateChat, useStore } from '../store/store';
 import { addSuggestions, reject } from '../store/suggestions';
 import type { HelperDef, HelperMessage, HelperThread } from '../types';
-import { researchProtocol, runLookup, splitLookups, type LookupResult } from './research';
+import { isKnownWiki, researchProtocol, runLookup, splitLookups, wikiAddress, wikiHost, type LookupResult } from './research';
 
 type Phase = 'queued' | 'sent' | 'busy' | 'thinking' | 'writing' | 'looking';
 /** Rounds of lookups before a research Helper must answer. */
@@ -151,7 +151,7 @@ async function reply(chatId: string, helperId: string, notes?: string) {
   const noteBlock = notes
     ? `\n\n# Your thinking so far\nYou already thought this request through (below) but ran out of room before you answered. Don't start over: answer now, building on these notes.\n\n${cutText(notes, NOTES_TOKENS, 'end')}`
     : '';
-  const head = `${helper.instructions}\n${PROTOCOL}${helper.research ? researchProtocol() : ''}\n\n# This story: #${chat.num} "${chat.title}"${noteBlock}`;
+  const head = `${helper.instructions}\n${PROTOCOL}${helper.research ? researchProtocol(chat.wikis) : ''}\n\n# This story: #${chat.num} "${chat.title}"${noteBlock}`;
   let text = '';
   // Everything it thought this reply (across lookup rounds), kept with the reply.
   let reasoning = notes ?? '';
@@ -209,7 +209,13 @@ async function reply(chatId: string, helperId: string, notes?: string) {
       for (const l of lookups) {
         doing = l.tool === 'read' ? `Reading “${l.page}”` : l.tool === 'search' ? `Searching for “${l.query}”` : l.tool === 'find_wiki' ? `Finding the ${l.series} wiki` : l.tool === 'web' ? `Searching the web for “${l.query}”` : `Opening ${l.url}`;
         show('');
-        results.push(await runLookup(l, helperAbort.signal));
+        const r = await runLookup(l, helperAbort.signal);
+        results.push(r);
+        // A wiki outside Wikipedia and Fandom that worked is remembered for this story.
+        if ('wiki' in l && typeof l.wiki === 'string' && !r.label.startsWith('Lookup failed') && !isKnownWiki(l.wiki)) {
+          const cur = useStore.getState().chats.find((c) => c.id === chatId)?.wikis ?? [];
+          if (!cur.some((w) => wikiHost(w) === wikiHost(l.wiki))) await updateChat({ wikis: [...cur, wikiAddress(l.wiki)] }, chatId);
+        }
       }
       const t = await threadFor(chatId, helperId);
       const extra: HelperMessage[] = [];
