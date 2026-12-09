@@ -111,6 +111,11 @@ export interface Chat {
   outline?: { text: string; off?: boolean; check?: boolean; ahead?: number; /** When a beat is reached: move on by itself (default) or ask with a card. */ advance?: 'auto' | 'ask' };
   /** Cliché Filter settings for this chat. */
   filter?: FilterSettings;
+  /** Canon updates: what's true now where the source material (or the author's plan) changed since
+   * earlier parts were written. Sent after the summary, and wins over older story text. */
+  canon?: { text: string; off?: boolean };
+  /** Where an imported story came from (file name), shown in Import. */
+  importedFrom?: string;
 }
 
 // ---------- Style modules (reusable instruction blocks, toggled per chat) ----------
@@ -172,6 +177,7 @@ export type SuggestionTarget =
   | { kind: 'title' }
   | { kind: 'background' }
   | { kind: 'steering' }
+  | { kind: 'canon' }
   | { kind: 'length'; value: string }
   | { kind: 'codex-add'; bookId: string; entry: CodexEntry }
   | { kind: 'codex-edit'; bookId: string; entryId: string; entry: CodexEntry }
@@ -189,7 +195,7 @@ export interface Suggestion {
   id: string;
   chatId: string;
   /** Who made it. */
-  source: 'helper' | 'updates' | 'summary' | 'proofread' | 'rewrite' | 'filter' | 'retcon';
+  source: 'helper' | 'updates' | 'summary' | 'proofread' | 'rewrite' | 'filter' | 'retcon' | 'import';
   /** Cards made together (one retcon), handled as a set. */
   group?: string;
   target: SuggestionTarget;

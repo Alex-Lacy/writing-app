@@ -115,6 +115,8 @@ http.createServer(async (req, res) => {
   }
   if (sys.includes('maintain the notes for a piece of fiction'))
     return reply(JSON.stringify({ suggestions: [{ type: 'codex-add', name: 'Captain Rell', keys: ['Rell', 'captain'], text: 'Harbour captain; owes Mara a favour.', reason: 'New recurring character.' }] }));
+  if (sys.includes('You set up a story that was just imported'))
+    return reply(JSON.stringify({ suggestions: [{ type: 'background', text: 'Mara Voss, a detective, on a weekend at the beach with her friends. Third person, past tense.', reason: 'From the story.' }, { type: 'tags', tags: ['slice of life', 'beach episode', 'romance'] }, { type: 'title', text: 'Beach Weekend' }] }));
   if (sys.includes('You write recaps of a story'))
     return reply('Mara arrived at the harbour and met Captain Rell, who agreed to help her find the ship.');
   if (sys.includes('```changes'))

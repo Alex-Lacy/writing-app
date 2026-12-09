@@ -42,6 +42,16 @@ describe('suggestions', () => {
     await undo(x.id);
     expect(chat().writing.background).toBe('');
   });
+  it('turns a Helper canon change into a card that accepts and undoes, keeping the switch', async () => {
+    await updateChat({ canon: { text: 'Old note', off: true } });
+    const cards = toSuggestions(chat(), [{ type: 'canon', text: 'Emilia: knows her past.' }], 'helper');
+    expect(cards.map((c) => [c.target.kind, c.before, c.after])).toEqual([['canon', 'Old note', 'Emilia: knows her past.']]);
+    const [x] = await addSuggestions(chat().id, cards);
+    await accept(x.id);
+    expect(chat().canon).toEqual({ text: 'Emilia: knows her past.', off: true });
+    await undo(x.id);
+    expect(chat().canon?.text).toBe('Old note');
+  });
   it('creates the story Codex on the first accepted entry, and undo removes the entry', async () => {
     const e = entry({ id: 'e1', name: 'Rell', keys: ['Rell'], text: 'old' });
     const [x] = await addSuggestions(chat().id, [{ source: 'updates', target: { kind: 'codex-add', bookId: OWN_BOOK, entry: e }, before: '', after: 'Harbour captain' }]);

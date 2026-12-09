@@ -93,6 +93,11 @@ async function acceptNow(id: string, edited?: string) {
       undo = chat.writing[t.kind];
       await updateChat({ writing: { ...chat.writing, enabled: true, [t.kind]: after } }, chat.id);
       break;
+    case 'canon':
+      if ((chat.canon?.text ?? '') !== (x.before ?? '')) return fail(x, 'the Canon updates were changed after this was suggested.');
+      undo = chat.canon?.text ?? '';
+      await updateChat({ canon: { ...chat.canon, text: after } }, chat.id);
+      break;
     case 'length':
       undo = chat.length;
       await updateChat({ length: t.value as Chat['length'] }, chat.id);
@@ -186,6 +191,7 @@ function currentValue(chat: Chat, t: Suggestion['target']): string | undefined {
     case 'background':
     case 'steering': return chat.writing[t.kind] ?? '';
     case 'tags': return (chat.tags ?? []).join('; ');
+    case 'canon': return chat.canon?.text ?? '';
     case 'outline': return chat.outline?.text ?? '';
     case 'style-edit': return get().settings.styles?.find((m) => m.id === t.styleId)?.text;
   }
@@ -224,6 +230,9 @@ async function undoNow(id: string) {
     case 'background':
     case 'steering':
       await updateChat({ writing: { ...chat.writing, [t.kind]: u } }, chat.id);
+      break;
+    case 'canon':
+      await updateChat({ canon: { ...chat.canon, text: u } }, chat.id);
       break;
     case 'length':
       await updateChat({ length: u }, chat.id);

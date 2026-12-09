@@ -14,7 +14,7 @@ export function transcript(msgs: Message[]): string {
 }
 
 export interface SetupPart {
-  id: 'system' | 'background' | 'steering' | 'outline' | 'tags' | 'styles' | 'stylesOff' | 'codex' | 'summary';
+  id: 'system' | 'background' | 'canon' | 'steering' | 'outline' | 'tags' | 'styles' | 'stylesOff' | 'codex' | 'summary';
   label: string;
   text: string;
   /** Codex entries one by one, so a budget can keep the relevant ones. */
@@ -27,6 +27,7 @@ export function setupParts(chat: Chat, opts: { codex?: 'full' | 'names' | 'none'
   const add = (id: SetupPart['id'], label: string, text: string, items?: SetupPart['items']) => { if (text.trim()) parts.push({ id, label, text: text.trim(), items }); };
   add('system', 'System prompt', chat.systemPrompt);
   add('background', 'Background (always sent at the top)', chat.writing.background);
+  if (chat.canon?.text.trim()) add('canon', `Canon updates${chat.canon.off ? ' (switched off)' : ''} (newer facts; they win over older story text and the summary)`, chat.canon.text);
   add('steering', 'Steering (sent just before each reply)', chat.writing.steering);
   if (chat.outline?.text.trim()) add('outline', `Outline${chat.outline.off ? ' (switched off)' : ''} (the line starting with > is the current beat)`, chat.outline.text);
   if (chat.tags?.length) add('tags', 'Story tags', chat.tags.join('; '));

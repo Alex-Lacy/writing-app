@@ -38,6 +38,15 @@ testing without spending credits.
 - **Suggestions**: every proposed change with before/after, Accept / Edit / Reject / Undo; suggested updates to
   the notes every ~1,500 words of new story
 
+**Import story** (sidebar): bring in a story of any length (txt, md, docx, epub, html, or a SillyTavern .jsonl chat).
+It's split into messages at scene breaks and chapter headings, then optionally caught up: the older parts are summarised
+until the rest fits the context, Background, tags and title are suggested as cards, and Codex entries are found part by part.
+
+**Canon updates** (Setup): what's true now where newer canon or a change of plan differs from the older story. Sent after
+the summary and wins over older text, so an old story can follow new canon without rewriting it. The **Canon update**
+Helper works through it with you (and can look things up on the series' wiki), proposing the note and Codex changes;
+Retcon can use the note to fix just the recent scenes the model still reads word for word.
+
 **Per message**: Rewrite with your feedback (whole message as a new version, or a highlighted passage),
 Proofread (consistency and facts; grammar too on your own messages). Highlight text to get the toolbar.
 
