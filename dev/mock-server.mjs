@@ -128,10 +128,20 @@ http.createServer(async (req, res) => {
     return reply('Here is a setup for your story.\n\n```changes\n[{"type":"title","text":"Harbour Lights"},{"type":"background","text":"Mara Voss, a detective, hunts a smuggler in a rain-soaked port city."},{"type":"steering","text":"[Tone: noir, tense. Third person, past tense.]"},{"type":"codex-add","name":"Captain Rell","keys":["Rell"],"text":"Harbour captain."},{"type":"length","value":"scene"},{"type":"tags","tags":["noir","tense","mystery"]}]\n```');
   if (sys.includes('You condense writing-style instructions')) return reply('Short version.');
   if (sys.includes('remove stock phrases')) return reply('{"fixes":[{"n":1,"text":"Cold went through her."}]}');
-  if (sys.includes('You proofread a passage')) {
-    const q = String(last.content).match(/# PASSAGE TO CHECK\n([\s\S]*?)\n\n# Story after/)?.[1] ?? '';
-    const w = q.match(/\b[A-Z][a-z]+\b/)?.[0];
-    return reply(JSON.stringify({ issues: w ? [{ quote: w, problem: 'Name differs from the notes.', fix: w.toUpperCase() }] : [] }));
+  if (sys.includes('continuity editor and proofreader')) {
+    const q = String(last.content).match(/<passage>\n([\s\S]*?)\n<\/passage>/)?.[1] ?? '';
+    const issues = [];
+    // HAIRCHECK: a passage that gives Mara red hair against a Codex entry that says black.
+    const hair = q.match(/red hair/);
+    if (hair && /hair is (jet )?black/.test(sys)) issues.push({ type: 'continuity', quote: hair[0], problem: 'Codex (Mara): her hair is black.', fix: 'black hair' });
+    const sudden = q.match(/[^.!?]*\bsuddenly\b[^.!?]*[.!?]/);
+    if (sudden && sys.includes('Style modules switched on') && sys.includes('Style. The Style modules')) issues.push({ type: 'style', quote: sudden[0].trim(), problem: 'Style (No "suddenly"): cut the word.', fix: sudden[0].trim().replace(/\s*\bsuddenly\b/, '') });
+    if (!issues.length) {
+      const w = q.match(/\b[A-Z][a-z]+\b/)?.[0];
+      if (w) issues.push({ type: 'continuity', quote: w, problem: 'Name differs from the notes.', fix: w.toUpperCase() });
+    }
+    // Wrapped in chatter and a fence, like thinking models often answer.
+    return reply('Here is what I found:\n```json\n' + JSON.stringify({ issues }) + '\n```');
   }
   // SLOWREWRITE in the instruction streams a rewrite slowly, to test stopping it.
   if (sys.includes('revising one') && String(last.content).includes('SLOWREWRITE')) {

@@ -29,7 +29,7 @@ function title(x: Suggestion, bookName: (id: string) => string, entryName: (book
     case 'codex-remove': return `Remove Codex entry${entryName(t.bookId, t.entryId) ? `: ${entryName(t.bookId, t.entryId)}` : ''}${bookName(t.bookId) ? ` (${bookName(t.bookId)})` : ''}`;
     case 'codex-move': return t.moves.length === 1 ? `Move Codex entry: ${t.moves[0].name}` : `Move ${t.moves.length} Codex entries`;
     case 'summary': return t.replaces?.length ? (t.part.merged ? 'Merged summary' : 'Refreshed summary part') : 'Summary of older story';
-    case 'passage': return x.source === 'proofread' ? 'Correction' : x.source === 'filter' ? 'Cliché fix' : x.source === 'retcon' ? 'Retcon edit' : 'Rewrite';
+    case 'passage': return x.source === 'proofread' ? (x.reason?.startsWith('Style:') ? 'Style fix' : 'Correction') : x.source === 'filter' ? 'Cliché fix' : x.source === 'retcon' ? 'Retcon edit' : 'Rewrite';
     case 'style-add': return `New Style module: ${t.module.name}`;
     case 'style-edit': return `Update Style module: ${t.name}`;
     case 'tags': return 'Story tags';
