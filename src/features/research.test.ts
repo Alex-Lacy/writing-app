@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { splitLookups, wikiHost } from './research';
+import { apiCandidates, isKnownWiki, wikiAddress, splitLookups, wikiHost } from './research';
 
 describe('research lookups', () => {
   it('reads a lookup block and keeps what the Helper said', () => {
@@ -18,5 +18,16 @@ describe('research lookups', () => {
     expect(wikiHost('witcher')).toBe('witcher.fandom.com');
     expect(wikiHost('https://witcher.fandom.com/wiki/Geralt')).toBe('witcher.fandom.com');
     expect(wikiHost('de.wikipedia.org')).toBe('de.wikipedia.org');
+  });
+  it('finds where any MediaWiki wiki keeps its API', () => {
+    expect(wikiHost('https://lessonsinlove.wiki/index.php?title=Main_Page')).toBe('lessonsinlove.wiki');
+    expect(apiCandidates('https://lessonsinlove.wiki/index.php?title=Main_Page')).toEqual(['https://lessonsinlove.wiki/api.php', 'https://lessonsinlove.wiki/w/api.php']);
+    expect(apiCandidates('example.org/mywiki/index.php/Page')[0]).toBe('https://example.org/mywiki/api.php');
+    expect(apiCandidates('witcher')).toEqual(['https://witcher.fandom.com/api.php']);
+    expect(apiCandidates('wikipedia')).toEqual(['https://en.wikipedia.org/w/api.php']);
+    expect(wikiAddress('https://lessonsinlove.wiki/index.php?title=Main_Page')).toBe('lessonsinlove.wiki');
+    expect(wikiAddress('example.org/mywiki/index.php/Page')).toBe('example.org/mywiki');
+    expect(isKnownWiki('witcher')).toBe(true);
+    expect(isKnownWiki('lessonsinlove.wiki')).toBe(false);
   });
 });

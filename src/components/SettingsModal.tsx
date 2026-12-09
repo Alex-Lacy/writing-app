@@ -244,7 +244,7 @@ function WebSearchSection() {
     <details>
       <summary>Advanced: web search for the Research Helper</summary>
       <p className="muted small">
-        The Research Helper already reads Wikipedia and Fandom wikis with no setup. For general web search, a browser
+        The Research Helper already reads Wikipedia, Fandom and most other wikis with no setup. For general web search, and for the few wikis that don't let web pages read them, a browser
         app needs a small relay, because search sites don't let web pages call them directly. You can run your own for
         free on Cloudflare in about five minutes: see <a href="https://github.com/Alex-Lacy/writing-app/blob/main/worker/README.md" target="_blank" rel="noreferrer">the guide</a>. Searches then go from your relay to DuckDuckGo; nothing else is stored anywhere.
       </p>

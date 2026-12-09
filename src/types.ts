@@ -114,6 +114,8 @@ export interface Chat {
   /** Canon updates: what's true now where the source material (or the author's plan) changed since
    * earlier parts were written. Sent after the summary, and wins over older story text. */
   canon?: { text: string; off?: boolean };
+  /** Wikis the research Helpers use for this story, besides Wikipedia and Fandom (addresses). */
+  wikis?: string[];
   /** Where an imported story came from (file name), shown in Import. */
   importedFrom?: string;
 }
