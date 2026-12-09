@@ -62,7 +62,7 @@ interface State {
   /** Shown while a reply waits for a Helper or Proofread job to finish. */
   waiting?: string;
   /** A Helper reply in progress (kept here so closing the panel doesn't lose it), or its error. */
-  helperLive?: { chatId: string; helperId: string; text: string; error?: string; startedAt?: number; phase?: 'queued' | 'sent' | 'busy' | 'thinking' | 'writing' | 'looking'; reasoning?: number; doing?: string };
+  helperLive?: { chatId: string; helperId: string; text: string; error?: string; startedAt?: number; phase?: 'queued' | 'sent' | 'busy' | 'thinking' | 'writing' | 'looking'; reasoning?: number; thoughts?: string; doing?: string };
   /** The whole-story proofread (Export), shown wherever you are. */
   storyProof?: import('../features/proofread').StoryProof;
   /** A Helper replied while its tab wasn't showing. */

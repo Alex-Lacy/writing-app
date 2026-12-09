@@ -9,6 +9,7 @@ Set `CHROME` to your Chrome or Chromium binary if it isn't `/usr/bin/google-chro
 - `proofhair.mjs`: Proofread catches a hair colour that contradicts a Codex entry, and offers a Style module fix
 - `folders.mjs`: Codex folders from an imported lorebook, new / drag / rename / delete, a Helper move card with Undo
 - `attach.mjs`: image and text-file attachments
+- `thinkout.mjs`: a Helper that runs out of room while thinking keeps its thinking and can answer from it; Stop keeps it too
 - `mobile.mjs`: phone layout screenshots
 - `offline.mjs`: first launch offline (needs `npx vite preview --port 4173 --host localhost` on a build)
 - `capture.mjs`: records the exact requests each side job sends (start the mock with `STORY_FILE=<a story>.txt`
