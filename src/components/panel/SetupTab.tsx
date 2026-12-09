@@ -24,7 +24,7 @@ function StyleToggles() {
       {styles.map((m) => (
         <label key={m.id} className="switch small" title={m.text.slice(0, 300)}>
           <input type="checkbox" checked={ids.includes(m.id)} onChange={(e) => updateChat({ styleIds: e.target.checked ? [...ids, m.id] : ids.filter((x) => x !== m.id) })} />
-          {m.name} <span className="muted">~{estimateTokens(m.text)} tokens</span>
+          {m.name} <span className="muted">~{estimateTokens(m.text)} tokens{m.remind ? ', reminded near the reply' : ''}</span>
         </label>
       ))}
       <button className="small ghost" onClick={() => ui.openLibrary(true)}>Edit in the Library</button>
