@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { proofreadStory, stopStoryProofread, textHash } from '../features/rewrite';
+import { proofreadStory, stopStoryProofread, textHash } from '../features/proofread';
 import { activeSwipe } from '../types';
 import { compileStory, DEFAULT_COMPILE, download, fileName, toDocx, toPlainText, type CompileOptions } from '../features/compile';
 import { renderMarkdown } from '../lib/markdown';

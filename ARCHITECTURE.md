@@ -18,7 +18,7 @@ src/
   store/store.ts         zustand store and core actions (send, generate, swipe, edit, delete), reply hooks
   store/suggestions.ts   suggestion cards: accept / edit / reject / undo for every kind of change
   store/codexStore.ts    Codex books: each story's own book, shared books in the Library
-  features/              helper, updates, summary, rewrite (Rewrite + Proofread), compile (Export),
+  features/              helper, updates, summary, rewrite, proofread, compile (Export),
                          filter/ (Cliché Filter rules, scanning, fixes), starters (built-in Helpers, Style modules)
   components/            UI; components/panel/ is the Story panel (Setup, Codex, Helper, Cliché Filter, Suggestions)
 ```

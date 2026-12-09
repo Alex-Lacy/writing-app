@@ -459,3 +459,5 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 .story-wikis input { flex: 1; min-width: 12em; padding: 3px 6px; }
 .style-reminder { margin: 4px 0 8px 22px; }
 .style-reminder textarea { width: 100%; }
+.helper-cut { color: var(--muted); border-left: 2px solid var(--line); padding: 2px 10px; margin: 6px 0; }
+.helper-cut p { margin: 0 0 6px; }

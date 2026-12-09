@@ -95,18 +95,22 @@ export function helperSections(r: HelperRequest): Section[] {
 
 /** Turns the Helper chat into model turns (lookup results go in as the person's side). */
 export function helperTurns(convo: HelperMessage[]) {
-  return convo.map((m) => (m.role === 'tool' ? { role: 'user' as const, content: `# Lookup results (from the app, not the person)\n${m.content}` } : { role: m.role === 'user' ? ('user' as const) : ('assistant' as const), content: m.content }));
+  return convo.map((m) =>
+    m.role === 'tool' ? { role: 'user' as const, content: `# Lookup results (from the app, not the person)\n${m.content}` }
+    : m.role === 'user' ? { role: 'user' as const, content: m.content }
+    // A reply that ran out of room (or was stopped) while thinking has no words of its own.
+    : { role: 'assistant' as const, content: m.content.trim() || '(No answer: I ran out of room while thinking.)' });
 }
 
 /** A fitter for runJob: builds the Helper's request for the model's window and remembers the breakdown. */
 export function helperFit(r: HelperRequest, onReport?: (b: BudgetResult) => void) {
   const sections = helperSections(r);
   const turns = helperTurns(r.convo);
-  return (limit: number | undefined, scale: number): { messages: WireMessage[]; maxTokens: number; error?: string } => {
+  return (limit: number | undefined, scale: number): { messages: WireMessage[]; maxTokens: number; error?: string; promptTokens: number } => {
     const b = budget({ head: r.head, sections, turns, keepTurns: profileFor(r.helper.id).keepTurns, reply: { want: r.reply, floor: r.replyFloor }, limit, scale });
     onReport?.(b);
     useHelperContext.setState({ last: { ...b, chatId: r.chat.id, helperId: r.helper.id } });
-    return { messages: [{ role: 'system', content: b.system }, ...b.turns], maxTokens: b.reply, error: b.error };
+    return { messages: [{ role: 'system', content: b.system }, ...b.turns], maxTokens: b.reply, error: b.error, promptTokens: b.total };
   };
 }
 

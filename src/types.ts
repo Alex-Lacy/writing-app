@@ -244,6 +244,10 @@ export interface HelperMessage {
   suggestionIds?: string[];
   /** A 'tool' message: the lookups that were run, with links. */
   lookups?: { label: string; sources: { title: string; url: string }[] }[];
+  /** What the Helper thought before replying (models that think first). */
+  reasoning?: string;
+  /** The reply didn't finish: it hit the length limit while thinking or while writing, was stopped, or failed. */
+  cut?: 'thinking' | 'writing' | 'stopped' | 'failed';
   createdAt: number;
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { askHelper, clearThread, helperThinks, deleteHelperMessage, editHelperMessage, helpersList, retryHelper, stopHelper } from '../../features/helper';
+import { answerFromThinking, askHelper, clearThread, helperThinks, deleteHelperMessage, editHelperMessage, helpersList, retryHelper, stopHelper } from '../../features/helper';
 import { renderMarkdown } from '../../lib/markdown';
 import { currentChat, saved, saveSettings, ui, updateChat, useStore } from '../../store/store';
 import type { Chat } from '../../types';
@@ -10,6 +10,7 @@ import { useDraft } from '../useDraft';
 import { useHelperContext } from '../../features/helperContext';
 import type { BudgetResult } from '../../ai/budget';
 import { accept } from '../../store/suggestions';
+import type { HelperMessage } from '../../types';
 
 /** Talk to a Helper about this story; its proposed changes show as cards right in the conversation. */
 export function HelperTab({ popped = false }: { popped?: boolean }) {
@@ -131,7 +132,19 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
             </details>
           ) : (
           <div key={i} className={`helper-msg ${m.role}`}>
-            {m.role === 'user' ? <p>{m.content}</p> : <div className="markdown" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />}
+            {m.reasoning && <Thoughts text={m.reasoning} />}
+            {m.role === 'user' ? <p>{m.content}</p> : m.content.trim() && <div className="markdown" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />}
+            {m.role === 'assistant' && (m.cut || !m.content.trim()) && (
+              <div className="helper-cut small">
+                <p>{cutNote(m)}</p>
+                {!busy && i === count - 1 && m.reasoning && m.cut !== 'writing' && (
+                  <button className="small primary" onClick={() => void answerFromThinking(chat.id, helper.id)}
+                    title="Ask again with thinking off, handing it the thinking above to answer from">
+                    Answer from its thinking
+                  </button>
+                )}
+              </div>
+            )}
             {!busy && (
               <div className="helper-actions">
                 <button className="ghost" onClick={() => void navigator.clipboard.writeText(m.content)}>Copy</button>
@@ -153,6 +166,7 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
         ))}
         {live !== undefined && mine && (
           <div className="helper-msg assistant">
+            {mine.thoughts && <Thoughts text={mine.thoughts} live />}
             {live.replace(/```changes[\s\S]*$/i, '').trim() && <div className="markdown" dangerouslySetInnerHTML={{ __html: renderMarkdown(live.replace(/```changes[\s\S]*$/i, '')) }} />}
             <HelperProgress live={mine} />
           </div>
@@ -179,6 +193,35 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
           : <button className="primary" disabled={!text.trim() || busy} onClick={send} title={busy ? 'Another Helper is replying' : undefined}>Send</button>}
       </div>
     </div>
+  );
+}
+
+const words = (chars: number) => Math.round(chars / 5.5).toLocaleString();
+
+/** Why a Helper reply has no (or only part of an) answer, and what can be done. */
+function cutNote(m: HelperMessage): string {
+  const thought = m.reasoning ? `about ${words(m.reasoning.length)} words` : '';
+  switch (m.cut) {
+    case 'thinking':
+      return `It ran out of room while thinking (${thought}) and never got to the answer. Its thinking is kept above: answer from it, or Retry.`;
+    case 'writing':
+      return 'The reply was cut off: it hit the length limit partway through. Retry, or ask it to carry on.';
+    case 'stopped':
+      return m.reasoning ? `Stopped while thinking (${thought}). Its thinking is kept above.` : 'Stopped before it answered.';
+    case 'failed':
+      return m.reasoning ? `The reply failed after ${thought} of thinking. Its thinking is kept above.` : 'The reply failed.';
+    default:
+      return 'It gave no answer.';
+  }
+}
+
+/** The Helper's thinking, folded away (open while it's still thinking). */
+function Thoughts({ text, live = false }: { text: string; live?: boolean }) {
+  return (
+    <details className="reasoning" open={live || undefined}>
+      <summary>{live ? 'Thinking' : 'Thought'} (~{words(text.length)} words)</summary>
+      <div className="reasoning-body">{text}</div>
+    </details>
   );
 }
 
