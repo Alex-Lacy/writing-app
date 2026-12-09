@@ -13,6 +13,7 @@ Set `CHROME` to your Chrome or Chromium binary if it isn't `/usr/bin/google-chro
 - `thinkout.mjs`: a Helper that runs out of room while thinking keeps its thinking and can answer from it; Stop keeps it too
 - `knockstale.mjs`: "Sync now" still works when an earlier sync request is left waiting at the relay
 - `mobile.mjs`: phone layout screenshots
+- `background.mjs`: a reply whose connection is cut or left hanging (phone switching apps) picks up where it stopped; folding the message box on phones
 - `offline.mjs`: first launch offline (needs `npx vite preview --port 4173 --host localhost` on a build)
 - `update.mjs`: the "new version available" banner appears after a rebuild, and tapping it reloads into the new version with drafts kept (needs `vite preview` like `offline.mjs`)
 - `capture.mjs`: records the exact requests each side job sends (start the mock with `STORY_FILE=<a story>.txt`

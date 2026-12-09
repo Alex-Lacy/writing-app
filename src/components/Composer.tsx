@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LENGTH_BUCKETS, LENGTH_ORDER, type LengthBucket } from '../context/length';
-import { cancelWait, currentChat, insertMessage, modelFor, readyToWrite, send, stop, updateChat, useStore } from '../store/store';
+import { cancelResume, cancelWait, currentChat, insertMessage, modelFor, readyToWrite, send, stop, ui, updateChat, useStore } from '../store/store';
 import type { Attachment, ThinkingMode } from '../types';
 import { readAttachment } from '../lib/attach';
 import { useDraft } from './useDraft';
@@ -8,6 +8,8 @@ import { useDraft } from './useDraft';
 export function Composer() {
   const streaming = useStore((s) => !!s.streamingId);
   const waiting = useStore((s) => s.waiting);
+  const resuming = useStore((s) => s.resuming);
+  const hidden = useStore((s) => s.composerHidden);
   const enterToSend = useStore((s) => s.settings.enterToSend);
   const chatId = useStore((s) => s.currentChatId);
   const chat = useStore((s) => currentChat(s));
@@ -33,7 +35,7 @@ export function Composer() {
   }
 
   const submit = () => {
-    if (streaming || waiting) return;
+    if (streaming || waiting || resuming) return;
     // No usable model: keep the text in the box (the error says why) instead of adding it with no reply.
     if (!readyToWrite()) return;
     const t = text;
@@ -46,7 +48,16 @@ export function Composer() {
   const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
   return (
-    <div className="composer-wrap">
+    <>
+    {/* Phones: the message box folded away for reading; these bring it back (or stop a reply). */}
+    {hidden && (
+      <div className="composer-mini">
+        {streaming && <button className="stop small" onClick={stop}>Stop</button>}
+        {resuming && !streaming && <span className="muted small composer-mini-note">Picking up…</span>}
+        <button className="composer-unfold" title="Show the message box" aria-label="Show the message box" onClick={() => ui.setComposerHidden(false)}>✎</button>
+      </div>
+    )}
+    <div className={`composer-wrap${hidden ? ' folded' : ''}`}>
       {chat && (
         <div className="composer-opts">
           <label title="How long replies should be. Sent to the model as a soft instruction; replies that run far past it stop at a clean sentence or paragraph end.">
@@ -66,6 +77,7 @@ export function Composer() {
               </select>
             </label>
           )}
+          <button className="icon composer-fold" title="Hide the message box for full-screen reading" aria-label="Hide the message box" onClick={() => { ta.current?.blur(); ui.setComposerHidden(true); }}>Hide ⌄</button>
         </div>
       )}
     {atts.length > 0 && (
@@ -101,7 +113,7 @@ export function Composer() {
         ref={ta}
         value={text}
         rows={1}
-        placeholder={waiting ?? (streaming ? 'Writing…' : 'Write the next part, or send empty to let the AI go on')}
+        placeholder={waiting ?? resuming ?? (streaming ? 'Writing…' : 'Write the next part, or send empty to let the AI go on')}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {
           const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
@@ -124,16 +136,19 @@ export function Composer() {
             <button
               className="ghost small"
               title="Add your text to the story without asking the AI for a reply"
-              disabled={!text.trim() || !!waiting}
+              disabled={!text.trim() || !!waiting || !!resuming}
               onClick={() => { void insertMessage('user', text, atts.length ? atts : undefined); setText(''); setAtts([]); }}
             >Add only</button>
             {waiting
               ? <button onClick={cancelWait} title="Don't send this reply; the side job carries on">Cancel</button>
-              : <button className="primary" onClick={submit}>Send</button>}
+              : resuming
+                ? <button onClick={cancelResume} title="Don't pick the reply up again; it keeps a Continue button">Cancel</button>
+                : <button className="primary" onClick={submit}>Send</button>}
           </>
         )}
       </div>
     </div>
     </div>
+    </>
   );
 }
