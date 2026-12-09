@@ -27,6 +27,7 @@ function title(x: Suggestion, bookName: (id: string) => string, entryName: (book
     case 'codex-add': return `New Codex entry: ${t.entry.name}`;
     case 'codex-edit': return `Update Codex entry: ${t.entry.name}${bookName(t.bookId) ? ` (${bookName(t.bookId)})` : ''}`;
     case 'codex-remove': return `Remove Codex entry${entryName(t.bookId, t.entryId) ? `: ${entryName(t.bookId, t.entryId)}` : ''}${bookName(t.bookId) ? ` (${bookName(t.bookId)})` : ''}`;
+    case 'codex-move': return t.moves.length === 1 ? `Move Codex entry: ${t.moves[0].name}` : `Move ${t.moves.length} Codex entries`;
     case 'summary': return t.replaces?.length ? (t.part.merged ? 'Merged summary' : 'Refreshed summary part') : 'Summary of older story';
     case 'passage': return x.source === 'proofread' ? 'Correction' : x.source === 'filter' ? 'Cliché fix' : x.source === 'retcon' ? 'Retcon edit' : 'Rewrite';
     case 'style-add': return `New Style module: ${t.module.name}`;
@@ -54,7 +55,7 @@ export function SuggestionCard({ x, hideSource }: { x: Suggestion; hideSource?: 
   const showsAfter = t.kind !== 'codex-remove' && t.kind !== 'style-toggle' && t.kind !== 'length' && t.kind !== 'outline-next';
   // Only what changed, marked inline; a near-total rewrite reads better as old and new in full.
   const diff = useMemo(() => {
-    if (editing || !showsAfter || t.kind === 'summary' || !x.before || !x.after) return;
+    if (editing || !showsAfter || t.kind === 'summary' || t.kind === 'codex-move' || !x.before || !x.after) return;
     const d = wordDiff(x.before, x.after);
     return d && keptShare(d, x.before) >= 0.3 ? d : undefined;
   }, [editing, showsAfter, t.kind, x.before, x.after]);
@@ -69,7 +70,11 @@ export function SuggestionCard({ x, hideSource }: { x: Suggestion; hideSource?: 
       {diff ? (
         <div className="sg-diff">{diff.map((p, i) => (p.kind === 'same' ? <span key={i}>{p.text}</span> : p.kind === 'del' ? <del key={i}>{p.text}</del> : <ins key={i}>{p.text}</ins>))}</div>
       ) : x.before && t.kind !== 'summary' && <div className="sg-before">{x.before}</div>}
-      {!diff && showsAfter && (editing ? (
+      {t.kind === 'codex-move' ? (editing ? (
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Folder (e.g. Characters/Minor); empty for no folder" />
+      ) : (
+        <div className="sg-after">To: {x.after || 'no folder'}</div>
+      )) : !diff && showsAfter && (editing ? (
         <textarea rows={Math.min(12, Math.max(3, Math.ceil(text.length / 45)))} value={text} onChange={(e) => setText(e.target.value)} />
       ) : (
         <div className="sg-after">{x.after}</div>

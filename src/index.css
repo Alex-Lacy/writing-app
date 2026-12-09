@@ -263,6 +263,15 @@ details.section > summary { cursor: pointer; padding: 4px 0; }
 .cx-entry { border: 1px solid var(--line); border-left: 4px solid var(--c-codex); border-radius: 6px; padding: 6px 8px; cursor: pointer; background: var(--bg); }
 .cx-entry.off { opacity: 0.55; }
 .cx-entry-edit { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--c-codex); border-radius: 6px; padding: 8px; }
+.cx-folder { display: flex; flex-direction: column; gap: 6px; }
+.cx-folder-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; border-radius: 6px; }
+.cx-folder-head.drop, .cx-loose.drop { outline: 2px dashed var(--c-codex); outline-offset: 1px; }
+.cx-fold { display: inline-flex; align-items: baseline; gap: 4px; padding: 2px 4px; font-size: 14px; color: inherit; }
+.cx-caret { width: 1em; display: inline-block; }
+.cx-more { padding: 0 8px; font-size: 16px; line-height: 1; }
+.cx-folder-tools { margin: 0 0 0 18px; gap: 4px; }
+.cx-folder-body { display: flex; flex-direction: column; gap: 6px; margin-left: 10px; padding-left: 8px; border-left: 1px solid var(--line); }
+.cx-loose { padding: 4px 2px 0; border-radius: 6px; }
 
 .helper { display: flex; flex-direction: column; }
 .helper-log { flex: 1; display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }

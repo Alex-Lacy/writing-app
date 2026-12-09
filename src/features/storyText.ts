@@ -1,4 +1,5 @@
 // Plain-text views of a story for side jobs (summaries, suggested updates, Helpers, Proofread).
+import { bookFolders, normFolder } from '../context/folders';
 import { codexBooksFor } from '../store/store';
 import { activeSwipe, type Chat, type Message } from '../types';
 import { useStore } from '../store/store';
@@ -18,7 +19,7 @@ export interface SetupPart {
   label: string;
   text: string;
   /** Codex entries one by one, so a budget can keep the relevant ones. */
-  items?: { text: string; name: string; keys: string[] }[];
+  items?: { text: string; name: string; keys: string[]; always?: boolean }[];
 }
 
 /** The story's setup in named parts: system prompt, Background, Steering, Outline, Style, Codex, summary. */
@@ -38,12 +39,24 @@ export function setupParts(chat: Chat, opts: { codex?: 'full' | 'names' | 'none'
   if (off.length && (opts.stylesOff ?? opts.codex === 'full')) add('stylesOff', 'Other Style modules in the Library (off for this story)', off.map((m) => `- ${m.name}: ${m.text.slice(0, 120).replace(/\s+/g, ' ')}…`).join('\n'));
   const mode = opts.codex ?? 'full';
   if (mode !== 'none') {
-    const entries = codexBooksFor(chat, useStore.getState()).flatMap((b) => b.entries);
-    const items = entries.map((e) => ({
-      name: e.name,
-      keys: e.keys,
-      text: mode === 'names' ? `- ${e.name} [${e.keys.join(', ')}]: ${e.text.slice(0, 160).replace(/\s+/g, ' ')}${e.text.length > 160 ? '…' : ''}` : `- ${e.name} (triggers: ${e.keys.join(', ') || 'none'}${e.alwaysOn ? ', always on' : ''}): ${e.text}`,
+    const books = codexBooksFor(chat, useStore.getState());
+    const many = books.length > 1;
+    // Where an entry sits: its folder, and its book when the story uses more than one.
+    const where = (bookName: string, folder?: string) => [many ? `book: ${bookName}` : '', folder ? `folder: ${folder}` : ''].filter(Boolean).join(', ');
+    const items: NonNullable<SetupPart['items']> = books.flatMap((b) => b.entries.map((e) => {
+      const w = where(b.name, normFolder(e.folder));
+      return {
+        name: e.name,
+        keys: e.keys,
+        text: mode === 'names'
+          ? `- ${e.name} [${e.keys.join(', ')}]${w ? ` {${w}}` : ''}: ${e.text.slice(0, 160).replace(/\s+/g, ' ')}${e.text.length > 160 ? '…' : ''}`
+          : `- ${e.name} (${w ? `${w}; ` : ''}triggers: ${e.keys.join(', ') || 'none'}${e.alwaysOn ? ', always on' : ''}): ${e.text}`,
+      };
     }));
+    // The folder list goes first and is always kept, so a Helper can file entries into folders that exist.
+    const folders = books.map((b) => ({ b, f: bookFolders(b) })).filter((x) => x.f.length);
+    if (items.length && folders.length && mode === 'full')
+      items.unshift({ name: '', keys: [], always: true, text: `Folders: ${folders.map((x) => (many ? `${x.b.name}: ` : '') + x.f.join(', ')).join('; ')}` });
     if (items.length) add('codex', 'Codex entries', items.map((i) => i.text).join('\n'), items);
   }
   if (opts.summary !== false && chat.summary?.length) add('summary', 'Story so far', chat.summary.map((p) => p.text).join('\n\n'));

@@ -30,7 +30,8 @@ testing without spending credits.
 **Story panel (▤)**
 - **Setup**: Background (always sent), Steering (sent near the end, pulls hardest), Style modules, Story tags,
   Global notes switch, Auto-summary, generation settings
-- **Codex**: entries sent only when their names come up; each story has its own book, shared books live in the Library
+- **Codex**: entries sent only when their names come up; each story has its own book, shared books live in the Library;
+  entries can be sorted into folders (and sub-folders), and the Codex editor Helper can suggest moving them between folders
 - **Helper**: built-in assistants (New story, Story setup, Plot ideas, Codex editor, Style editor) and your own; they propose
   changes as cards you accept
 - **Cliché Filter**: highlights stock AI phrases (100 rules, free), or rewrites the sentences they're in

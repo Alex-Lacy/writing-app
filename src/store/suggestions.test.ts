@@ -5,7 +5,7 @@ import { splitReply } from '../features/helper';
 import { nextStretch } from '../features/summary';
 import { toSuggestions } from '../features/updates';
 import type { CodexEntry, Message } from '../types';
-import { ownBook } from './codexStore';
+import { ownBook, putBook } from './codexStore';
 import { newChat, updateChat, useStore } from './store';
 import { accept, addSuggestions, OWN_BOOK, reject, undo } from './suggestions';
 
@@ -34,6 +34,34 @@ describe('Codex triggers', () => {
 });
 
 describe('suggestions', () => {
+  it('turns a Helper move into one card per folder, and accepts and undoes it', async () => {
+    const book = await ownBook(chat());
+    await putBook({ ...book, folders: ['Characters'], entries: [entry({ name: 'Mara' }), entry({ name: 'Rell', folder: 'Characters' }), entry({ name: 'Docks' })] });
+    const cards = toSuggestions(chat(), [
+      { type: 'codex-move', entries: ['Mara', 'Rell', 'Nobody'], folder: 'characters' },
+      { type: 'codex-move', entry: 'Docks', folder: 'World/Places' },
+    ], 'helper');
+    // Rell is already there and Nobody doesn't exist.
+    expect(cards.map((c) => [c.target.kind, c.before, c.after])).toEqual([['codex-move', 'Mara (no folder)', 'characters'], ['codex-move', 'Docks (no folder)', 'World/Places']]);
+    const [a, b] = await addSuggestions(chat().id, cards);
+    const now = () => useStore.getState().codex.find((x) => x.id === book.id)!;
+    await accept(a.id);
+    await accept(b.id);
+    expect(now().entries.map((e) => [e.name, e.folder])).toEqual([['Mara', 'Characters'], ['Rell', 'Characters'], ['Docks', 'World/Places']]);
+    expect(now().folders).toEqual(['Characters', 'World', 'World/Places']);
+    await undo(b.id);
+    await undo(a.id);
+    expect(now().entries.map((e) => e.folder)).toEqual([undefined, 'Characters', undefined]);
+    // The folder the move made goes again; the one that was already there stays.
+    expect(now().folders).toEqual(['Characters']);
+  });
+  it('files a new entry in the folder the Helper named', async () => {
+    const [x] = await addSuggestions(chat().id, toSuggestions(chat(), [{ type: 'codex-add', name: 'Pip', text: 'A boy', folder: 'Characters/Minor' }], 'helper'));
+    await accept(x.id);
+    const book = useStore.getState().codex.find((b) => b.id === chat().codexId)!;
+    expect(book.entries[0].folder).toBe('Characters/Minor');
+    expect(book.folders).toEqual(['Characters', 'Characters/Minor']);
+  });
   it('accepts and undoes a Background change', async () => {
     const [x] = await addSuggestions(chat().id, [{ source: 'helper', target: { kind: 'background' }, before: '', after: 'New world' }]);
     await accept(x.id);
