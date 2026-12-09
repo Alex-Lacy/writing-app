@@ -454,3 +454,6 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 .import-steps .step-mark { width: 1.2em; text-align: center; flex: none; }
 .import-steps .step-error .step-mark { color: var(--danger, #d4706b); }
 .import-modal .switch { display: block; margin: 4px 0; }
+.story-wikis { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0 8px; }
+.story-wikis .tag-chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px 1px 8px; border: 1px solid var(--line); border-radius: 999px; }
+.story-wikis input { flex: 1; min-width: 12em; padding: 3px 6px; }

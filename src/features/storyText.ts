@@ -59,7 +59,7 @@ export function setupParts(chat: Chat, opts: { codex?: 'full' | 'names' | 'none'
       items.unshift({ name: '', keys: [], always: true, text: `Folders: ${folders.map((x) => (many ? `${x.b.name}: ` : '') + x.f.join(', ')).join('; ')}` });
     if (items.length) add('codex', 'Codex entries', items.map((i) => i.text).join('\n'), items);
   }
-  if (opts.summary !== false && chat.summary?.length) add('summary', 'Story so far', chat.summary.map((p) => p.text).join('\n\n'));
+  if (opts.summary !== false && chat.summary?.length) add('summary', 'Story so far (summary parts, oldest first)', chat.summary.map((p, i) => `[Part ${i + 1}${p.merged ? ', earlier story' : ''}] ${p.text}`).join('\n\n'));
   return parts;
 }
 

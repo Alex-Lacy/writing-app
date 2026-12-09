@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { askHelper, clearThread, helperThinks, deleteHelperMessage, editHelperMessage, helpersList, retryHelper, stopHelper } from '../../features/helper';
 import { renderMarkdown } from '../../lib/markdown';
-import { currentChat, saved, saveSettings, ui, useStore } from '../../store/store';
+import { currentChat, saved, saveSettings, ui, updateChat, useStore } from '../../store/store';
+import type { Chat } from '../../types';
 import { jobModel, jobModelName, pickableModels } from '../../ai/jobs';
 import { SuggestionCard } from './SuggestionCard';
 import { useStickyScroll } from '../useStickyScroll';
@@ -114,6 +115,7 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
       <p className="muted small">
         {helper.blurb} It sees this story's setup and recent text, and suggests changes for you to accept.
       </p>
+      {helper.research && <StoryWikis chat={chat} />}
       {seen && seen.chatId === chat.id && seen.helperId === helper.id && <HelperSees b={seen} />}
       <div className="helper-log">
         {thread?.messages.map((m, i) => (
@@ -233,5 +235,25 @@ function HelperSees({ b }: { b: BudgetResult }) {
         </tbody>
       </table>
     </details>
+  );
+}
+
+/** The wikis a research Helper uses for this story, besides Wikipedia and Fandom. One that worked is added by itself. */
+function StoryWikis({ chat }: { chat: Chat }) {
+  const [adding, setAdding] = useState('');
+  const wikis = chat.wikis ?? [];
+  const add = () => {
+    const w = adding.trim();
+    if (w && !wikis.includes(w)) void updateChat({ wikis: [...wikis, w] }, chat.id);
+    setAdding('');
+  };
+  return (
+    <div className="story-wikis small">
+      <span className="muted" title="Wikipedia and Fandom wikis work without adding them. Add a series' own wiki (any MediaWiki site) so lookups use it.">Wikis:</span>
+      {wikis.map((w) => (
+        <span key={w} className="tag-chip">{w.replace(/^https?:\/\//, '').replace(/\/$/, '')} <button className="icon small" title="Remove" onClick={() => void updateChat({ wikis: wikis.filter((x) => x !== w) }, chat.id)}>✕</button></span>
+      ))}
+      <input value={adding} placeholder={wikis.length ? 'Add another' : 'Wikipedia and Fandom; add another, e.g. lessonsinlove.wiki'} onChange={(e) => setAdding(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} onBlur={add} />
+    </div>
   );
 }

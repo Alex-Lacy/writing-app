@@ -101,7 +101,7 @@ export function ImportStoryModal() {
                 <div className="card">
                   <b>Picking it up again</b>
                   <ul className="small">
-                    <li>Canon moved on since you wrote it? Put what's different now in <b>Setup → Canon updates</b> (or ask the <button className="link small" onClick={() => { ui.openHelper('helper-canon'); close(); }}>Canon update Helper</button>), and the details in the characters' Codex entries. That wins over the older text without rewriting it.</li>
+                    <li>Canon moved on since you wrote it? Ask the <button className="link small" onClick={() => { ui.openHelper('helper-canon'); close(); }}>Canon update Helper</button>. It works through it with you, character by character, and suggests Codex edits and edits to the summary parts, so the old text doesn't need rewriting.</li>
                     <li>Only the last few scenes are sent word for word; everything before reaches the model as the summary. If a recent scene clashes with the new canon, run <b>Retcon</b> on just those messages.</li>
                     <li>Had the next scenes planned? Paste them into <b>Setup → Outline</b>, one beat per line, with <code>&gt;</code> on the one you're on.</li>
                   </ul>
