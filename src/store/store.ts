@@ -13,6 +13,7 @@ import {
   type AppSettings, type Chat, type CodexBook, type HelperThread, type Message, type Suggestion, type ModelEntry, type Preset, type ProviderConfig, type Swipe,
 } from '../types';
 import { uid } from '../lib/id';
+import { holdBusyLock, isNetworkDrop, watchBackground, whenForegroundAndOnline } from '../lib/background';
 import { jobRunning, makeRoomForStory, storyStarted } from '../ai/jobs';
 import { STARTER_STYLES } from '../features/starters';
 
@@ -61,6 +62,10 @@ interface State {
   importOpen: boolean;
   /** Shown while a reply waits for a Helper or Proofread job to finish. */
   waiting?: string;
+  /** A reply's connection dropped (usually the app went to the background); it picks up again once back. */
+  resuming?: string;
+  /** Phones: the message box folded away for full-screen reading. */
+  composerHidden: boolean;
   /** A Helper reply in progress (kept here so closing the panel doesn't lose it), or its error. */
   helperLive?: { chatId: string; helperId: string; text: string; error?: string; startedAt?: number; phase?: 'queued' | 'sent' | 'busy' | 'thinking' | 'writing' | 'looking'; reasoning?: number; thoughts?: string; doing?: string };
   /** The whole-story proofread (Export), shown wherever you are. */
@@ -102,6 +107,7 @@ export const useStore = create<State>()(() => ({
   importOpen: false,
   syncOpen: typeof location !== 'undefined' && /pair=/.test(location.hash),
   focus: false,
+  composerHidden: typeof localStorage !== 'undefined' && saved('ui:composerHidden') === '1',
 }));
 
 const get = useStore.getState;
@@ -516,7 +522,25 @@ export function cancelWait() {
   waitCancelled = true;
 }
 
-export async function generate(targetId?: string, opts: { continueId?: string; fromSend?: boolean } = {}) {
+interface GenOpts {
+  continueId?: string;
+  fromSend?: boolean;
+  /** Pick up a reply whose connection dropped: continue its active version, or start it again if it has no text yet. */
+  resumeId?: string;
+  /** Automatic pick-ups so far for this reply, to stop a loop on a connection that keeps failing. */
+  resumes?: number;
+  /** Where the text this reply added starts, across pick-ups (for after-reply jobs). */
+  hookOffset?: number;
+}
+
+/** Automatic pick-ups allowed for one reply before it waits for a tap on Continue. */
+const MAX_RESUMES = 5;
+/** A reply waiting to pick up again once the app is back in front; any new reply cancels it. */
+let pendingResume: symbol | undefined;
+
+export async function generate(targetId?: string, opts: GenOpts = {}) {
+  pendingResume = undefined;
+  if (get().resuming) set({ resuming: undefined });
   try {
     await generateNow(targetId, opts);
   } catch (e) {
@@ -525,7 +549,7 @@ export async function generate(targetId?: string, opts: { continueId?: string; f
   }
 }
 
-async function generateNow(targetId?: string, opts: { continueId?: string; fromSend?: boolean } = {}) {
+async function generateNow(targetId?: string, opts: GenOpts = {}) {
   const chat = currentChat();
   if (!chat || get().streamingId || get().waiting || (starting && !opts.fromSend)) return;
   const model = modelFor(chat);
@@ -551,12 +575,21 @@ async function generateNow(targetId?: string, opts: { continueId?: string; fromS
   if (get().streamingId || waitCancelled) return storyStarted();
   // While waiting, the person may have switched story or deleted the message this was for.
   const all = get().messages;
-  if (get().currentChatId !== chat.id || (targetId && !all.some((m) => m.id === targetId)) || (opts.continueId && !all.some((m) => m.id === opts.continueId))) return storyStarted();
+  if (get().currentChatId !== chat.id || (targetId && !all.some((m) => m.id === targetId)) || (opts.continueId && !all.some((m) => m.id === opts.continueId)) || (opts.resumeId && !all.some((m) => m.id === opts.resumeId))) return storyStarted();
 
   let target: Message;
   let history: Message[];
-  const cont = opts.continueId ? all.find((m) => m.id === opts.continueId) : undefined;
-  if (cont) {
+  const resume = opts.resumeId ? all.find((m) => m.id === opts.resumeId) : undefined;
+  const resumeFresh = !!resume && !activeSwipe(resume).content.trim();
+  const cont = opts.continueId ? all.find((m) => m.id === opts.continueId) : resume && !resumeFresh ? resume : undefined;
+  if (resume && resumeFresh) {
+    // Dropped before any text arrived: write the same version again from the start.
+    const idx = all.indexOf(resume);
+    history = all.slice(0, idx);
+    // The thinking that arrived before the cut stays on screen until new thinking replaces it.
+    target = { ...resume, swipes: resume.swipes.map((s, i) => (i === resume.activeSwipe ? { content: '', createdAt: s.createdAt, modelKey: model.key, reasoning: s.reasoning } : s)) };
+    await putMessage(target);
+  } else if (cont) {
     // Continue: send everything up to and including this reply, and append to its active version.
     target = cont;
     history = all.slice(0, all.indexOf(cont) + 1);
@@ -598,13 +631,29 @@ async function generateNow(targetId?: string, opts: { continueId?: string; fromS
     if (chatExists()) await repo.put('messages', target);
   };
   abort = new AbortController();
+  const myAbort = abort;
+  // Phones: keep going in the background as long as the browser allows, and notice when a
+  // connection the OS cut while the app was away is left hanging.
+  const releaseLock = holdBusyLock();
+  let dropped = false;
+  const bg = watchBackground(() => {
+    dropped = true;
+    myAbort.abort();
+  });
 
   const si = target.activeSwipe;
   let swipe: Swipe = cont ? { ...target.swipes[si], finishReason: undefined, error: undefined } : target.swipes[si];
   let lastPaint = 0;
+  let trailing: ReturnType<typeof setTimeout> | undefined;
   const paint = (force = false) => {
     const now = performance.now();
-    if (!force && now - lastPaint < 50) return;
+    if (!force && now - lastPaint < 50) {
+      // Paint the latest text a moment later even if nothing else arrives (a stalled stream).
+      trailing ??= setTimeout(() => { trailing = undefined; if (get().streamingId === target.id) paint(true); }, 60);
+      return;
+    }
+    clearTimeout(trailing);
+    trailing = undefined;
     lastPaint = now;
     const t = { ...target, swipes: target.swipes.map((s, i) => (i === si ? swipe : s)) };
     target = t;
@@ -638,8 +687,14 @@ async function generateNow(targetId?: string, opts: { continueId?: string; fromS
       } else throw e;
     }
   };
+  let staleReasoning = resumeFresh && !!swipe.reasoning;
   const runOnce = async (extra?: Record<string, unknown>) => {
     for await (const ev of streamChat(provider, model.modelId, ctx.messages as WireMessage[], params, abort!.signal, extra, !cont && expectsThinking(chat, model))) {
+      bg.bump();
+      if (staleReasoning && (ev.type === 'reasoning' || ev.type === 'moved')) {
+        staleReasoning = false;
+        swipe = { ...swipe, reasoning: '' };
+      }
       if (ev.type === 'moved') {
         const r = applySplit({ content: swipe.content, reasoning: swipe.reasoning ?? '' }, { content: '', reasoning: '', moved: ev });
         swipe = { ...swipe, ...r };
@@ -685,12 +740,21 @@ async function generateNow(targetId?: string, opts: { continueId?: string; fromS
     } else await run();
   } catch (e) {
     const aborted = (e as Error).name === 'AbortError';
-    if (!aborted) {
+    // A connection lost once the reply had started, or while the app was in the background, is
+    // an interruption, not a rate limit (which fails at the start, with the app in front).
+    const away = bg.wasHidden();
+    if ((dropped || (isNetworkDrop(e) && (away || swipe.content.length > startOffset || !!swipe.reasoning))) && !softStopped) {
+      // Keep what arrived and pick up from there once the app is back.
+      dropped = true;
+      swipe = { ...swipe, finishReason: away ? 'interrupted-bg' : 'interrupted', error: undefined };
+    } else if (!aborted) {
       const msg = friendlyError(e, provider.name);
       swipe = { ...swipe, error: msg };
       set({ error: msg });
     } else swipe = { ...swipe, finishReason: softStopped ? 'length-soft' : 'stopped' };
   } finally {
+    bg.stop();
+    releaseLock();
     if (softStopped) swipe = { ...swipe, finishReason: 'length-soft', error: undefined };
     paint(true);
     abort = null;
@@ -699,8 +763,35 @@ async function generateNow(targetId?: string, opts: { continueId?: string; fromS
     await save();
     await updateChat({}, chat.id);
     if (Math.abs((get().settings.charsPerToken ?? 0) - currentCharsPerToken()) > 0.02) await saveSettings({ charsPerToken: currentCharsPerToken() });
-    if (!swipe.error && swipe.content && chatExists()) for (const h of replyHooks) void Promise.resolve(h({ chatId: chat.id, message: target, newText: swipe.content.slice(startOffset) })).catch((e) => console.warn('after-reply hook failed', e));
+    const hookOffset = opts.hookOffset ?? (resumeFresh ? 0 : startOffset);
+    const willResume = dropped && (opts.resumes ?? 0) < MAX_RESUMES && chatExists();
+    if (willResume) scheduleResume(target.id, chat.id, { resumes: (opts.resumes ?? 0) + 1, hookOffset, away: swipe.finishReason === 'interrupted-bg' });
+    else if (!dropped && !swipe.error && swipe.content && chatExists()) for (const h of replyHooks) void Promise.resolve(h({ chatId: chat.id, message: target, newText: swipe.content.slice(hookOffset) })).catch((e) => console.warn('after-reply hook failed', e));
   }
+}
+
+/** Picks a dropped reply up again as soon as the app is in front and online. */
+function scheduleResume(messageId: string, chatId: string, o: { resumes: number; hookOffset: number; away: boolean }) {
+  const token = (pendingResume = Symbol('resume'));
+  set({ resuming: o.away ? 'Interrupted when the app went to the background. Picking up where it left off…' : 'The connection dropped. Picking up where it left off…' });
+  void (async () => {
+    await whenForegroundAndOnline();
+    // A short pause (longer after each try): just after coming back, the network may not be usable yet.
+    await new Promise((r) => setTimeout(r, 600 * 2 ** (o.resumes - 1)));
+    if (pendingResume !== token) return;
+    if (get().currentChatId !== chatId || !get().messages.some((m) => m.id === messageId)) {
+      pendingResume = undefined;
+      set({ resuming: undefined });
+      return;
+    }
+    await generate(undefined, { resumeId: messageId, resumes: o.resumes, hookOffset: o.hookOffset });
+  })();
+}
+
+/** Cancels a pending pick-up of a dropped reply; the reply keeps a Continue button instead. */
+export function cancelResume() {
+  pendingResume = undefined;
+  set({ resuming: undefined });
 }
 
 const CONTINUE_ASK = '[Continue your last reply exactly where it stopped, mid-sentence if needed. Output only the new text: do not repeat anything already written and do not comment.]';
@@ -708,6 +799,11 @@ const CONTINUE_ASK = '[Continue your last reply exactly where it stopped, mid-se
 /** Whether this model will think on this chat's settings. */
 export function thinksFor(chat: Chat, m?: ModelEntry): boolean {
   return !!m?.thinking && !(m.thinking === 'optional' && chat.thinking === 'off');
+}
+
+/** Picks up a reply whose connection dropped (starts it again if no text had arrived). */
+export async function resumeReply(id: string) {
+  return generate(undefined, { resumeId: id });
 }
 
 /** Continues a reply that stopped at the token limit. */
@@ -794,7 +890,13 @@ export const ui = {
     if (matchMedia('(max-width: 860px)').matches) set({ sidebarOpen: open ?? !get().sidebarOpen });
     else void saveSettings({ sidebarHidden: open === undefined ? !get().settings.sidebarHidden : !open });
   },
-  setFocus: (on: boolean) => set({ focus: on, sidebarOpen: false }),
+  setFocus: (on: boolean) => {
+    set({ focus: on, sidebarOpen: false });
+    // Phones: full-screen reading folds the message box away too (the ✎ button brings it back).
+    if (typeof matchMedia !== 'undefined' && matchMedia('(max-width: 860px)').matches) ui.setComposerHidden(on);
+  },
+  /** Folds the message box away (phones), or brings it back. */
+  setComposerHidden: (hidden: boolean) => { save('ui:composerHidden', hidden ? '1' : '0'); set({ composerHidden: hidden }); },
   setPanel: (panel: Panel) => { const next = get().panel === panel ? 'none' : panel; save('ui:panel', next); set({ panel: next }); },
   /** Opens the Story panel on a tab. */
   openPanel: (tab: PanelTab) => { save('ui:panel', 'chat-settings'); save('ui:panelTab', tab); set({ panel: 'chat-settings', panelTab: tab, ...(tab === 'helper' ? { helperDone: undefined } : {}) }); },
