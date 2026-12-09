@@ -204,10 +204,10 @@ button.stop { background: var(--danger); color: #fff; border-color: var(--danger
 /* context viewer: one colour per source */
 :root {
   --c-system: #8a8f9c; --c-background: #c49a5a; --c-steering: #b77fd1; --c-length: #d4706b; --c-outline: #5fb3a3;
-  --c-codex: #5fae8c; --c-global: #a0a35a; --c-style: #c9739b; --c-tags: #d09a3c; --c-summary: #6aa2c9; --c-user: #4f86c6; --c-assistant: #6f9d6a; --c-other: #777;
+  --c-codex: #5fae8c; --c-global: #a0a35a; --c-style: #c9739b; --c-tags: #d09a3c; --c-summary: #6aa2c9; --c-canon: #d98a4e; --c-user: #4f86c6; --c-assistant: #6f9d6a; --c-other: #777;
 }
 .src-system { --c: var(--c-system); } .src-background { --c: var(--c-background); } .src-steering { --c: var(--c-steering); } .src-outline { --c: var(--c-outline); }
-.src-length { --c: var(--c-length); } .src-codex { --c: var(--c-codex); } .src-global { --c: var(--c-global); } .src-style { --c: var(--c-style); } .src-tags { --c: var(--c-tags); } .src-summary { --c: var(--c-summary); }
+.src-length { --c: var(--c-length); } .src-codex { --c: var(--c-codex); } .src-global { --c: var(--c-global); } .src-style { --c: var(--c-style); } .src-tags { --c: var(--c-tags); } .src-summary { --c: var(--c-summary); } .src-canon { --c: var(--c-canon); }
 .src-user { --c: var(--c-user); } .src-assistant { --c: var(--c-assistant); } .src-other { --c: var(--c-other); }
 .cx-modal { width: min(900px, 96vw); }
 .cx-bar { display: flex; height: 14px; border-radius: 7px; overflow: hidden; background: var(--bg); border: 1px solid var(--line); margin: 4px 0 10px; }
@@ -439,3 +439,9 @@ details.section > summary { cursor: pointer; padding: 4px 0; }
 .src-tags .tag.dragging { opacity: .5; }
 .src-tags .tag.drop { outline: 2px solid var(--c-tags); }
 .tag-edit { width: auto; min-width: 4ch; padding: 1px 8px; border-radius: 999px; font-size: 13px; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent, inherit); text-decoration: underline; cursor: pointer; font: inherit; }
+.import-steps { list-style: none; padding: 0; margin: 8px 0; }
+.import-steps li { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; }
+.import-steps .step-mark { width: 1.2em; text-align: center; flex: none; }
+.import-steps .step-error .step-mark { color: var(--danger, #d4706b); }
+.import-modal .switch { display: block; margin: 4px 0; }

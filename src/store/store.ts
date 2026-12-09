@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { normalizeChat, normalizeWriting, repo } from '../db/db';
 import { buildContext, textOf, writingBlocks, type BuildResult, type HistoryItem } from '../context/build';
 import { backstopCut, lengthBlocks } from '../context/length';
-import { CODEX_SCAN, CODEX_SHARE, codexBlocks, globalNotesBlocks, styleBlocks, tagsBlocks, summaryBlocks, triggeredEntries } from '../context/codex';
+import { CODEX_SCAN, CODEX_SHARE, codexBlocks, globalNotesBlocks, styleBlocks, tagsBlocks, summaryBlocks, triggeredEntries, canonBlocks } from '../context/codex';
 import { outlineBlocks } from '../context/outline';
 import { calibrate, currentCharsPerToken, setCharsPerToken } from '../context/tokens';
 import { friendlyError, streamChat, type ProviderError, type WireMessage } from '../providers/openai';
@@ -58,6 +58,7 @@ interface State {
   retconOpen?: { fromId?: string };
   compileOpen: boolean;
   syncOpen: boolean;
+  importOpen: boolean;
   /** Shown while a reply waits for a Helper or Proofread job to finish. */
   waiting?: string;
   /** A Helper reply in progress (kept here so closing the panel doesn't lose it), or its error. */
@@ -98,6 +99,7 @@ export const useStore = create<State>()(() => ({
   contextOpen: false,
   libraryOpen: false,
   compileOpen: false,
+  importOpen: false,
   syncOpen: typeof location !== 'undefined' && /pair=/.test(location.hash),
   focus: false,
 }));
@@ -411,6 +413,7 @@ export function buildFor(chat: Chat, msgs: Message[], opts: { continueLast?: boo
       ...outlineBlocks(chat),
       ...codexBlocks(hits),
       ...summaryBlocks(chat.summary),
+      ...canonBlocks(chat.canon),
       ...lengthBlocks(chat.length),
     ],
     history,
@@ -818,4 +821,5 @@ export const ui = {
   openRetcon: (o?: { fromId?: string }) => set({ retconOpen: o }),
   openCompile: (open: boolean) => set({ compileOpen: open }),
   openSync: (open: boolean) => set({ syncOpen: open }),
+  openImport: (open: boolean) => set({ importOpen: open, sidebarOpen: false }),
 };

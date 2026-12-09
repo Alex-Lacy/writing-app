@@ -117,6 +117,16 @@ export function SetupTab() {
         </div>
       </div>
 
+      <div className={`wt-block src-canon${chat.canon?.off ? ' off' : ''}`}>
+        <FoldHead id="canon" text={chat.canon?.text ?? ''}>
+          <label className="wt-on" title="Send Canon updates (switch off to keep the text but leave it out)"><input type="checkbox" checked={!chat.canon?.off} onChange={(e) => updateChat({ canon: { text: chat.canon?.text ?? '', off: !e.target.checked || undefined } })} /> <b>Canon updates</b></label> <em className="muted small">~{estimateTokens(chat.canon?.text ?? '')} tokens</em>
+        </FoldHead>
+        <div className="fold-body">
+        <p className="muted small">What's true now where it differs from the older story: newer canon, changed plans. Sent after the story so far and wins over older text, so you don't have to rewrite it. Short lines, by character; details go in their Codex entries. The <button className="link small" onClick={() => ui.openHelper('helper-canon')}>Canon update Helper</button> can write this and the Codex changes with you.</p>
+        <textarea rows={4} value={chat.canon?.text ?? ''} onChange={(e) => updateChat({ canon: { ...chat.canon, text: e.target.value } })} placeholder="Emilia: knows about her past now; no longer wears the pendant.&#10;Roswaal: …" />
+        </div>
+      </div>
+
       <div className={`wt-block src-steering${w.steeringOff ? ' off' : ''}`}>
         <FoldHead id="steering" text={w.steering}>
           <label className="wt-on" title="Send Steering (switch off to keep the text but leave it out)"><input type="checkbox" checked={!w.steeringOff} onChange={(e) => setW({ steeringOff: !e.target.checked || undefined })} /> <b>Steering</b></label> <em className="muted small">~{estimateTokens(w.steering)} tokens</em>

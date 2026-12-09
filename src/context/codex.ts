@@ -1,4 +1,4 @@
-import type { CodexBook, CodexEntry, StyleModule, SummaryPart } from '../types';
+import type { Chat, CodexBook, CodexEntry, StyleModule, SummaryPart } from '../types';
 import type { ContextBlock } from './build';
 import { estimateTokens } from './tokens';
 
@@ -95,4 +95,12 @@ export function tagsBlocks(tags: string[] | undefined): ContextBlock[] {
 /** Style modules switched on for a chat, right after Background. */
 export function styleBlocks(all: StyleModule[] | undefined, ids: string[] | undefined): ContextBlock[] {
   return (all ?? []).filter((m) => ids?.includes(m.id) && m.text.trim()).map((m, i) => ({ id: `style-${m.id}`, label: m.name, text: m.text.trim(), placement: { kind: 'top', order: 12 + i / 100 }, source: 'style' }));
+}
+
+/** Canon updates, right after Story so far: newer facts that win over anything older that disagrees. */
+export function canonBlocks(canon: Chat['canon']): ContextBlock[] {
+  const t = canon && !canon.off ? canon.text.trim() : '';
+  return t
+    ? [{ id: 'canon', label: 'Canon updates', text: `[Canon updates. These are true now. Where earlier story text, the story so far or the notes say otherwise, follow these from here on:\n${t}]`, placement: { kind: 'top', order: 32 }, source: 'canon' }]
+    : [];
 }

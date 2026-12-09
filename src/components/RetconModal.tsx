@@ -45,6 +45,9 @@ export function RetconModal() {
         <div className="modal-body">
           <p className="muted small">Describe what should be true now. The model reads the part of the story you pick and changes only the sentences that contradict it, as little as it can.</p>
           <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Mara arrived by train, not by car, and she has never met the captain." />
+          {chat.canon?.text.trim() && note.trim() !== chat.canon.text.trim() && (
+            <p className="muted small">Bringing recent scenes in line with newer canon? <button className="link small" onClick={() => setNote(chat.canon!.text.trim())}>Use the Canon updates as the note</button>. Older scenes only reach the model through the summary, so the last 10 to 20 messages are usually enough.</p>
+          )}
           <div className="row retcon-opts">
             <label className="field small"><span>Look through</span>
               <select value={count} onChange={(e) => setCount(Number(e.target.value))}>

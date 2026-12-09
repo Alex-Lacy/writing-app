@@ -16,7 +16,7 @@ interface Profile {
 }
 
 const BASE: Profile['parts'] = {
-  system: [40, 600], background: [90, ALL], steering: [80, ALL], outline: [60, 1500], tags: [30, 0], styles: [50, 1500],
+  system: [40, 600], background: [90, ALL], canon: [88, ALL], steering: [80, ALL], outline: [60, 1500], tags: [30, 0], styles: [50, 1500],
   stylesOff: [10, 0], codex: [70, 3000], summary: [55, 1500], story: [45, 2000], others: [5, 0],
 };
 
@@ -27,6 +27,8 @@ export const PROFILES: Record<string, Profile> = {
   // Codex editor: the Codex comes first (entries named in the chat stay whole longest), then the
   // Background it must agree with; story text gives way first.
   'helper-codex': { parts: { ...BASE, codex: [95, ALL], background: [85, ALL], steering: [40, 400], outline: [30, 500], styles: [15, 0], system: [20, 0], summary: [50, 1000], story: [60, 1500] }, keepTurns: 6 },
+  // Canon update: the Codex and the canon note are the job; the story only for what's recent.
+  'helper-canon': { parts: { ...BASE, codex: [95, ALL], canon: [96, ALL], background: [90, ALL], summary: [60, 1500], story: [40, 1500], styles: [10, 0], outline: [40, 600] }, keepTurns: 4 },
   // Plot ideas: the outline, Background and the story so far; the Codex by relevance.
   'helper-plot': { parts: { ...BASE, outline: [95, ALL], summary: [88, ALL], codex: [60, 2000], story: [65, 3000], steering: [50, 800], styles: [20, 0] }, keepTurns: 6 },
   // Style editor: the Style modules and real story prose to judge the voice by.
@@ -131,8 +133,9 @@ export function notesFit(j: NotesJob) {
     return { id, label, keep, floor, ...extra };
   };
   const material = j.material.text.slice(-8000);
+  // Only the parts the job's profile names (summaries leave out Canon updates: they recap what was written).
   const sections: Section[] = [
-    ...setupParts(j.chat, { codex: j.codex, summary: false, stylesOff: false }).map((p) =>
+    ...setupParts(j.chat, { codex: j.codex, summary: false, stylesOff: false }).filter((p) => j.parts[p.id]).map((p) =>
       p.items ? sec(p.id, `Current notes: ${p.label}`, { items: p.items.map((i) => ({ text: i.text, short: i.name, score: codexScore(i, '', '', material) })) }) : sec(p.id, `Current notes: ${p.label}`, { text: p.text }),
     ),
     { id: 'material', label: j.material.label, text: j.material.text, keep: j.material.keep, floor: j.material.floor, keepEnd: 'end' },
@@ -144,6 +147,6 @@ export function notesFit(j: NotesJob) {
 }
 
 /** Suggested updates: the new story and the Codex entries it mentions matter most. */
-export const UPDATES_PARTS: Profile['parts'] = { background: [85, ALL], codex: [80, 4000], steering: [50, 600], outline: [40, 600], tags: [30, 0], styles: [10, 0], system: [10, 0] };
+export const UPDATES_PARTS: Profile['parts'] = { background: [85, ALL], canon: [80, 2000], codex: [80, 4000], steering: [50, 600], outline: [40, 600], tags: [30, 0], styles: [10, 0], system: [10, 0] };
 /** Summaries: the stretch is the job; notes only help with names. */
 export const SUMMARY_PARTS: Profile['parts'] = { background: [60, 800], codex: [40, 600], steering: [20, 0], outline: [30, 0], tags: [10, 0], styles: [5, 0], system: [5, 0] };

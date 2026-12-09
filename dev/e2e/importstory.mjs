@@ -1,0 +1,61 @@
+// Import story: a ~30,000-word text file split into messages, the older parts summarised until the rest
+// fits, setup suggested as cards; then Canon updates in the context and as the Retcon note.
+import { chromium } from 'playwright-core';
+import { writeFileSync } from 'node:fs';
+const file = '/tmp/Beach_Weekend.txt';
+const para = 'Mara walked along the sand while the others set up the umbrellas, and the gulls argued over a bag of chips. ';
+const scenes = Array.from({ length: 12 }, (_, i) => `Chapter ${i + 1}\n\n${Array.from({ length: 6 }, () => para.repeat(20)).join('\n\n')}`);
+writeFileSync(file, scenes.join('\n\n* * *\n\n'));
+const b = await chromium.launch({ executablePath: process.env.CHROME });
+const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
+const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+await p.goto('http://127.0.0.1:5173');
+await p.waitForSelector('.modal');
+const card = p.locator('.card').first();
+await card.locator('.provider-more summary').click();
+await card.getByLabel('Address (base URL)').fill('http://localhost:8787/v1');
+await card.getByLabel('Name', { exact: true }).fill('Mock');
+await card.locator('input[type=password]').fill('test-key');
+await card.getByText('Test connection').click();
+await p.waitForSelector('text=Connected, 2 models');
+await card.getByText('Pick models').click();
+await p.getByText('Fetch model list').click();
+await p.locator('.remote-row button').nth(0).click();
+await p.locator('.modal-head .icon').click();
+// An empty story first, as if its lorebook had been imported into it.
+await p.getByRole('button', { name: '+ New story' }).click();
+await p.getByRole('button', { name: '⇪ Import story' }).click();
+await p.locator('.import-modal input[type=file]').setInputFiles(file);
+await p.waitForSelector('.import-modal .grid2');
+console.log('preview:', (await p.locator('.import-modal .modal-body > p.small').first().innerText()).replace(/\s+/g, ' '));
+console.log('into:', await p.locator('.import-modal select').nth(0).locator('option:checked').innerText());
+console.log('steps:', await p.locator('.import-modal .switch').allInnerTexts());
+// Leave the Codex pass out (covered by extract.mjs).
+await p.locator('.import-modal .switch', { hasText: 'Find Codex entries' }).locator('input').uncheck();
+await p.locator('.import-modal button.primary').click();
+await p.waitForSelector('.import-steps');
+await p.waitForSelector('.import-modal button:has-text("Open Suggestions")', { timeout: 120000 });
+console.log('done:', (await p.locator('.import-steps li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')));
+console.log('messages:', await p.locator('.msg').count(), '| title:', await p.locator('.chat-item.active .chat-title').innerText());
+await p.screenshot({ path: '/tmp/import-done.png' });
+await p.locator('.import-modal button:has-text("Open Suggestions")').click();
+await p.waitForTimeout(400);
+console.log('cards:', await p.locator('.sg-card .sg-title, .sg-card b').allInnerTexts());
+// Canon updates: typed in Setup, shown in the context, offered as the Retcon note.
+await p.locator('.panel-tabs button:has-text("Setup")').click();
+const canon = p.locator('.wt-block.src-canon');
+if (await canon.locator('textarea').count() === 0) await canon.locator('.fold-preview').click();
+await canon.locator('textarea').fill('Mara: now captain of the guard; no longer wears the pendant.');
+await p.screenshot({ path: '/tmp/import-canon.png' });
+await p.locator('.msg').last().hover();
+await p.locator('.msg').last().locator('details.more summary').click();
+await p.locator('.msg').last().locator('button:has-text("Retcon from here")').click();
+await p.locator('.retcon-modal button:has-text("Use the Canon updates")').click();
+console.log('retcon note:', await p.locator('.retcon-modal textarea').inputValue());
+await p.locator('.retcon-modal .modal-head .icon').click();
+await p.locator('.meter').click();
+await p.waitForTimeout(300);
+const ctx = await p.locator('.modal').last().innerText().catch(() => '');
+console.log('context has canon:', ctx.includes('Canon updates'), '| story so far:', ctx.includes('Story so far'));
+console.log('errors:', errs);
+await b.close();

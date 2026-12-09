@@ -52,7 +52,7 @@ export function needsSummary(chat: Chat, msgs: Message[]): boolean {
   return ctx.droppedIds.length > 0 || ctx.tokens.total > ctx.tokens.budget * SUMMARY_TRIGGER;
 }
 
-async function writePart(chat: Chat, stretch: Message[]): Promise<SummaryPart> {
+export async function writePart(chat: Chat, stretch: Message[], signal?: AbortSignal): Promise<SummaryPart> {
   const words = countWords(stretch.map(msgText).join(' '));
   const target = Math.min(350, Math.max(120, Math.round(words / 12)));
   const res = await runJob({
@@ -60,6 +60,7 @@ async function writePart(chat: Chat, stretch: Message[]): Promise<SummaryPart> {
     chat,
     label: 'Summarising older story',
     temperature: 0.3,
+    signal,
     messages: [],
     fit: notesFit({
       head: SYSTEM, chat, codex: 'names', parts: SUMMARY_PARTS, reply: 900, replyFloor: 600,

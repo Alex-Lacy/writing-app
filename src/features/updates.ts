@@ -20,6 +20,7 @@ export type Proposal =
   | { type: 'style-edit'; style: string; text: string; reason?: string }
   | { type: 'style-on' | 'style-off'; style: string; reason?: string }
   | { type: 'tags'; tags: string[]; reason?: string }
+  | { type: 'canon'; text: string; reason?: string }
   | { type: 'outline'; text: string; reason?: string };
 
 const SYSTEM = `You maintain the notes for a piece of fiction: a Background (always-true facts) and a Codex (entries for characters, places, items and rules, each with trigger words).
@@ -105,6 +106,8 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
       if (hit) out.push({ source, target: { kind: 'codex-remove', bookId: hit.b.id, entryId: hit.e.id }, before: hit.e.text, after: '', reason: p.reason });
     } else if ((p.type === 'background' || p.type === 'steering') && p.text && p.text.trim() !== chat.writing[p.type].trim()) {
       out.push({ source, target: { kind: p.type }, before: chat.writing[p.type], after: p.text, reason: p.reason });
+    } else if (p.type === 'canon' && typeof p.text === 'string' && p.text.trim() && p.text.trim() !== (chat.canon?.text ?? '').trim()) {
+      out.push({ source, target: { kind: 'canon' }, before: chat.canon?.text ?? '', after: p.text.trim(), reason: p.reason });
     } else if (p.type === 'system' && p.text && p.text.trim() !== chat.systemPrompt.trim()) {
       out.push({ source, target: { kind: 'system' }, before: chat.systemPrompt, after: p.text, reason: p.reason });
     } else if (p.type === 'title' && p.text && p.text.trim() !== chat.title) {

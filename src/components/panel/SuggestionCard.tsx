@@ -7,6 +7,7 @@ import type { Suggestion } from '../../types';
 const SOURCE: Record<Suggestion['source'], string> = {
   helper: 'Helper',
   updates: 'Suggested update',
+  import: 'Imported story',
   summary: 'Auto-summary',
   proofread: 'Proofread',
   rewrite: 'Rewrite',
@@ -21,6 +22,7 @@ function title(x: Suggestion, bookName: (id: string) => string, entryName: (book
     case 'title': return 'Story title';
     case 'background': return 'Background';
     case 'steering': return 'Steering';
+    case 'canon': return 'Canon updates';
     case 'length': return `Length: ${t.value}`;
     case 'codex-add': return `New Codex entry: ${t.entry.name}`;
     case 'codex-edit': return `Update Codex entry: ${t.entry.name}${bookName(t.bookId) ? ` (${bookName(t.bookId)})` : ''}`;
