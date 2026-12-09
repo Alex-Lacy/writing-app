@@ -28,7 +28,7 @@ export const PROFILES: Record<string, Profile> = {
   // Background it must agree with; story text gives way first.
   'helper-codex': { parts: { ...BASE, codex: [95, ALL], background: [85, ALL], steering: [40, 400], outline: [30, 500], styles: [15, 0], system: [20, 0], summary: [50, 1000], story: [60, 1500] }, keepTurns: 6 },
   // Canon update: the Codex and the canon note are the job; the story only for what's recent.
-  'helper-canon': { parts: { ...BASE, codex: [95, ALL], canon: [96, ALL], background: [90, ALL], summary: [60, 1500], story: [40, 1500], styles: [10, 0], outline: [40, 600] }, keepTurns: 4 },
+  'helper-canon': { parts: { ...BASE, codex: [95, ALL], canon: [96, ALL], background: [90, ALL], summary: [92, ALL], story: [40, 1500], styles: [10, 0], outline: [40, 600] }, keepTurns: 4 },
   // Plot ideas: the outline, Background and the story so far; the Codex by relevance.
   'helper-plot': { parts: { ...BASE, outline: [95, ALL], summary: [88, ALL], codex: [60, 2000], story: [65, 3000], steering: [50, 800], styles: [20, 0] }, keepTurns: 6 },
   // Style editor: the Style modules and real story prose to judge the voice by.

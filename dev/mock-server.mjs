@@ -92,6 +92,10 @@ http.createServer(async (req, res) => {
     res.end('data: [DONE]\n\n');
   };
   // Side jobs, recognised by their system prompts.
+  if (String(last.content).includes('SUMMARYFIX')) {
+    const part1 = sys.match(/\[Part 1\] ([^\n]+)/)?.[1] ?? '';
+    return reply(`Part 1 still calls her hair silver.\n\`\`\`changes\n${JSON.stringify([{ type: 'summary-edit', part: 1, text: part1.replace('Mara', 'Mara (pink-haired)'), reason: 'New canon hair colour' }])}\n\`\`\``);
+  }
   if (sys.includes('# Looking things up') && JSON.stringify(j.messages.slice(1)).includes('Lilith')) {
     if (String(last.content).startsWith('# Lookup results')) return reply(`Read it. ${sys.includes("This story's wikis") ? 'WIKIS-LISTED' : ''}\n\`\`\`changes\n[{"type":"codex-add","name":"Lilith","keys":["Lilith"],"text":"A student at the academy."}]\n\`\`\``);
     return reply('Checking the LiL wiki.\n```lookup\n[{"tool":"search","wiki":"https://lessonsinlove.wiki/index.php?title=Main_Page","query":"Lilith"},{"tool":"read","wiki":"lessonsinlove.wiki","page":"Lilith"}]\n```');
