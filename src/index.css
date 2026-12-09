@@ -454,3 +454,5 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 .import-steps .step-mark { width: 1.2em; text-align: center; flex: none; }
 .import-steps .step-error .step-mark { color: var(--danger, #d4706b); }
 .import-modal .switch { display: block; margin: 4px 0; }
+.helper-cut { color: var(--muted); border-left: 2px solid var(--line); padding: 2px 10px; margin: 6px 0; }
+.helper-cut p { margin: 0 0 6px; }

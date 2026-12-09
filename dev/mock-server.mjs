@@ -80,6 +80,20 @@ http.createServer(async (req, res) => {
     res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
     return res.end('data: [DONE]\n\n');
   }
+  // THINKOUT: with thinking on, thinks until it hits max_tokens and never answers; with it off
+  // (answering from its notes), answers and says whether it was handed them.
+  if (JSON.stringify(j.messages).includes('THINKOUT')) {
+    res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+    if (j.chat_template_kwargs?.enable_thinking) {
+      for (let i = 0; i < 40; i++) res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: `Step ${i}: weighing which characters need entries. ` } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'length' }] })}\n\n`);
+    } else {
+      const notes = sys.includes('# Your thinking so far') && sys.includes('Step 39');
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `Answer from notes: ${notes}. max_tokens=${j.max_tokens}` } }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n\n`);
+    }
+    return res.end('data: [DONE]\n\n');
+  }
   // SLOWHELP in the last message streams slowly, to test closing the panel mid-reply.
   const slow = String(last.content).includes('SLOWHELP');
   const reply = async (text) => {

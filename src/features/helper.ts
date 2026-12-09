@@ -1,7 +1,8 @@
 // Helpers: small built-in chats that change a story's setup for you. A Helper reads the story's
 // setup and recent text, talks with you, and proposes changes as suggestion cards. It never
 // writes story text and never changes anything without your Accept.
-import { parseJson, runJob } from '../ai/jobs';
+import { parseJson, runJob, type JobPartial } from '../ai/jobs';
+import { cutText } from '../ai/budget';
 import { repo } from '../db/db';
 import { uid } from '../lib/id';
 import { useStore } from '../store/store';
@@ -93,6 +94,17 @@ export async function retryHelper(chatId: string, helperId: string) {
   await reply(chatId, helperId);
 }
 
+/** For a reply that ran out of room (or was stopped) while thinking: asks again with thinking off,
+ * handing the model its own thinking so far to answer from. The thinking stays on the new reply. */
+export async function answerFromThinking(chatId: string, helperId: string) {
+  if (helperBusy()) return;
+  const t = await threadFor(chatId, helperId);
+  const last = t.messages.at(-1);
+  if (last?.role !== 'assistant' || !last.reasoning) return;
+  await dropMessages(t, t.messages.length - 1, t.messages.length);
+  await reply(chatId, helperId, last.reasoning);
+}
+
 /** Deletes one message (an assistant one takes its open cards with it). */
 export async function deleteHelperMessage(chatId: string, helperId: string, index: number) {
   if (busyFor(chatId, helperId)) return;
@@ -113,7 +125,10 @@ async function dropMessages(t: HelperThread, from: number, to: number) {
   await saveThread({ ...t, messages: [...t.messages.slice(0, from), ...t.messages.slice(to)] });
 }
 
-async function reply(chatId: string, helperId: string) {
+/** Most of an earlier attempt's thinking that is handed back (its newest part, where it concludes). */
+const NOTES_TOKENS = 8000;
+
+async function reply(chatId: string, helperId: string, notes?: string) {
   const s = useStore.getState();
   const chat = s.chats.find((c) => c.id === chatId);
   const helper = helpersList().find((h) => h.id === helperId);
@@ -129,22 +144,33 @@ async function reply(chatId: string, helperId: string) {
   const startedAt = Date.now();
   let phase: Phase = 'queued';
   let thought = 0;
+  let thoughts = '';
   let doing = '';
-  const show = (t: string) => setLive({ chatId, helperId, text: t, startedAt, phase, reasoning: thought, doing });
+  const show = (t: string) => setLive({ chatId, helperId, text: t, startedAt, phase, reasoning: thought, thoughts, doing });
   show('');
-  const head = `${helper.instructions}\n${PROTOCOL}${helper.research ? researchProtocol() : ''}\n\n# This story: #${chat.num} "${chat.title}"`;
+  const noteBlock = notes
+    ? `\n\n# Your thinking so far\nYou already thought this request through (below) but ran out of room before you answered. Don't start over: answer now, building on these notes.\n\n${cutText(notes, NOTES_TOKENS, 'end')}`
+    : '';
+  const head = `${helper.instructions}\n${PROTOCOL}${helper.research ? researchProtocol() : ''}\n\n# This story: #${chat.num} "${chat.title}"${noteBlock}`;
   let text = '';
+  // Everything it thought this reply (across lookup rounds), kept with the reply.
+  let reasoning = notes ?? '';
+  let finish: string | undefined;
   let lastPaint = 0;
   try {
     // A research Helper may look things up a few times before it answers.
     for (let round = 0; ; round++) {
       const convo = (await threadFor(chatId, helperId)).messages;
       text = '';
+      thoughts = '';
       phase = 'queued';
       const res = await runJob({
         job: 'helper',
         modelKey: useStore.getState().settings.helperModels?.[helper.id],
-        think: helperThinks(helper.id),
+        // Answering from earlier notes: the thinking is done already.
+        think: notes ? false : helperThinks(helper.id),
+        // Long plans need room to think; any space the prompt leaves is used too.
+        thinkRoom: 6144,
         chat,
         label: `${helper.name} is thinking`,
         temperature: 0.6,
@@ -157,6 +183,7 @@ async function reply(chatId: string, helperId: string) {
           if (p.phase === phase && p.phase !== 'thinking') return;
           phase = p.phase;
           thought = p.reasoning;
+          if (p.thoughts !== undefined) thoughts = p.thoughts;
           doing = '';
           // Thinking streams in tiny pieces; repaint a few times a second at most.
           if (p.phase !== 'thinking' || Date.now() - lastPaint > 400) {
@@ -171,6 +198,9 @@ async function reply(chatId: string, helperId: string) {
         }),
       });
       text = res.text;
+      finish = res.finish;
+      if (res.reasoning.trim()) reasoning = reasoning ? `${reasoning}\n\n${res.reasoning}` : res.reasoning;
+      thoughts = '';
       const { say, lookups } = helper.research && round < MAX_LOOKUP_ROUNDS ? splitLookups(text) : { say: text, lookups: [] };
       if (!lookups.length) break;
       // Keep what it said, then run the lookups and hand the results back.
@@ -194,11 +224,21 @@ async function reply(chatId: string, helperId: string) {
       doing = '';
     }
   } catch (e) {
+    // Keep whatever it thought before it failed or was stopped.
+    const partial = (e as JobPartial).partial;
+    if (partial?.reasoning.trim()) reasoning = reasoning ? `${reasoning}\n\n${partial.reasoning}` : partial.reasoning;
+    if (partial) text = partial.text || text;
     if ((e as Error).name !== 'AbortError') {
+      if (reasoning.trim() && !discard) await keepThinking(chatId, helperId, text, reasoning, 'failed');
       setLive({ chatId, helperId, text: '', error: (e as Error).message });
       return;
     }
-    if (!text.trim() || discard) return setLive(undefined); // stopped before it said anything, or Start over
+    if (discard) return setLive(undefined); // Start over
+    if (!text.trim()) {
+      // Stopped before it said anything: keep its thinking, if any, to read or answer from.
+      if (reasoning.trim()) await keepThinking(chatId, helperId, '', reasoning, 'stopped');
+      return setLive(undefined);
+    }
   } finally {
     helperAbort = undefined;
   }
@@ -206,10 +246,28 @@ async function reply(chatId: string, helperId: string) {
   const fresh = useStore.getState().chats.find((c) => c.id === chatId) ?? chat;
   const cards = await addSuggestions(chatId, toSuggestions(fresh, changes, 'helper'));
   const t = await threadFor(chatId, helperId);
-  await saveThread({ ...t, messages: [...t.messages, { role: 'assistant', content: say || (cards.length ? 'Here are my suggestions.' : '…'), suggestionIds: cards.map((c) => c.id), createdAt: Date.now() }] });
+  // Hit the length limit: with nothing said it ran out while thinking, else partway through writing.
+  const cut = finish === 'length' ? (say || cards.length ? 'writing' : 'thinking') : undefined;
+  await saveThread({
+    ...t,
+    messages: [...t.messages, {
+      role: 'assistant',
+      content: say || (cards.length ? 'Here are my suggestions.' : cut || reasoning.trim() ? '' : '…'),
+      suggestionIds: cards.map((c) => c.id),
+      ...(reasoning.trim() ? { reasoning } : {}),
+      ...(cut ? { cut } : {}),
+      createdAt: Date.now(),
+    }],
+  });
   const now = useStore.getState();
   const seen = now.panel === 'chat-settings' && now.panelTab === 'helper' && now.currentChatId === chatId && (now.helperId ?? helperId) === helperId;
   useStore.setState({ helperLive: undefined, helperDone: seen ? undefined : { chatId, helperId } });
+}
+
+/** Saves a reply that never got to its answer, so its thinking can be read or answered from. */
+async function keepThinking(chatId: string, helperId: string, text: string, reasoning: string, cut: HelperMessage['cut']) {
+  const t = await threadFor(chatId, helperId);
+  await saveThread({ ...t, messages: [...t.messages, { role: 'assistant', content: splitReply(text).say, reasoning, cut, createdAt: Date.now() }] });
 }
 
 /** Whether a Helper thinks first (on models where that's optional): your choice, else on with the
