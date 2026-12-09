@@ -586,7 +586,8 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     // Dropped before any text arrived: write the same version again from the start.
     const idx = all.indexOf(resume);
     history = all.slice(0, idx);
-    target = { ...resume, swipes: resume.swipes.map((s, i) => (i === resume.activeSwipe ? { content: '', createdAt: s.createdAt, modelKey: model.key } : s)) };
+    // The thinking that arrived before the cut stays on screen until new thinking replaces it.
+    target = { ...resume, swipes: resume.swipes.map((s, i) => (i === resume.activeSwipe ? { content: '', createdAt: s.createdAt, modelKey: model.key, reasoning: s.reasoning } : s)) };
     await putMessage(target);
   } else if (cont) {
     // Continue: send everything up to and including this reply, and append to its active version.
@@ -686,9 +687,14 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
       } else throw e;
     }
   };
+  let staleReasoning = resumeFresh && !!swipe.reasoning;
   const runOnce = async (extra?: Record<string, unknown>) => {
     for await (const ev of streamChat(provider, model.modelId, ctx.messages as WireMessage[], params, abort!.signal, extra, !cont && expectsThinking(chat, model))) {
       bg.bump();
+      if (staleReasoning && (ev.type === 'reasoning' || ev.type === 'moved')) {
+        staleReasoning = false;
+        swipe = { ...swipe, reasoning: '' };
+      }
       if (ev.type === 'moved') {
         const r = applySplit({ content: swipe.content, reasoning: swipe.reasoning ?? '' }, { content: '', reasoning: '', moved: ev });
         swipe = { ...swipe, ...r };
@@ -734,11 +740,13 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     } else await run();
   } catch (e) {
     const aborted = (e as Error).name === 'AbortError';
-    if ((dropped || isNetworkDrop(e)) && !softStopped) {
-      // The connection went away mid-reply (the app was in the background, or the network
-      // blinked). Keep what arrived and pick up from there once the app is back.
+    // A connection lost once the reply had started, or while the app was in the background, is
+    // an interruption, not a rate limit (which fails at the start, with the app in front).
+    const away = bg.wasHidden();
+    if ((dropped || (isNetworkDrop(e) && (away || swipe.content.length > startOffset || !!swipe.reasoning))) && !softStopped) {
+      // Keep what arrived and pick up from there once the app is back.
       dropped = true;
-      swipe = { ...swipe, finishReason: 'interrupted', error: undefined };
+      swipe = { ...swipe, finishReason: away ? 'interrupted-bg' : 'interrupted', error: undefined };
     } else if (!aborted) {
       const msg = friendlyError(e, provider.name);
       swipe = { ...swipe, error: msg };
@@ -757,19 +765,19 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     if (Math.abs((get().settings.charsPerToken ?? 0) - currentCharsPerToken()) > 0.02) await saveSettings({ charsPerToken: currentCharsPerToken() });
     const hookOffset = opts.hookOffset ?? (resumeFresh ? 0 : startOffset);
     const willResume = dropped && (opts.resumes ?? 0) < MAX_RESUMES && chatExists();
-    if (willResume) scheduleResume(target.id, chat.id, { resumes: (opts.resumes ?? 0) + 1, hookOffset });
+    if (willResume) scheduleResume(target.id, chat.id, { resumes: (opts.resumes ?? 0) + 1, hookOffset, away: swipe.finishReason === 'interrupted-bg' });
     else if (!dropped && !swipe.error && swipe.content && chatExists()) for (const h of replyHooks) void Promise.resolve(h({ chatId: chat.id, message: target, newText: swipe.content.slice(hookOffset) })).catch((e) => console.warn('after-reply hook failed', e));
   }
 }
 
 /** Picks a dropped reply up again as soon as the app is in front and online. */
-function scheduleResume(messageId: string, chatId: string, o: { resumes: number; hookOffset: number }) {
+function scheduleResume(messageId: string, chatId: string, o: { resumes: number; hookOffset: number; away: boolean }) {
   const token = (pendingResume = Symbol('resume'));
-  set({ resuming: 'Paused while the app was in the background. Picking up where it left off…' });
+  set({ resuming: o.away ? 'Interrupted when the app went to the background. Picking up where it left off…' : 'The connection dropped. Picking up where it left off…' });
   void (async () => {
     await whenForegroundAndOnline();
-    // A short pause: just after coming back, the network may not be usable yet.
-    await new Promise((r) => setTimeout(r, 600));
+    // A short pause (longer after each try): just after coming back, the network may not be usable yet.
+    await new Promise((r) => setTimeout(r, 600 * 2 ** (o.resumes - 1)));
     if (pendingResume !== token) return;
     if (get().currentChatId !== chatId || !get().messages.some((m) => m.id === messageId)) {
       pendingResume = undefined;

@@ -103,9 +103,9 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
           {isLast && <button className="small" disabled={busy} onClick={() => continueReply(m.id)}>Continue</button>}
         </div>
       )}
-      {sw.finishReason === 'interrupted' && !streaming && !resuming && (
+      {sw.finishReason?.startsWith('interrupted') && !streaming && !resuming && (
         <div className="msg-note">
-          The connection dropped before this reply finished (the app was probably in the background).{' '}
+          {sw.finishReason === 'interrupted-bg' ? 'Interrupted when the app went to the background.' : 'The connection dropped before this reply finished.'}{' '}
           <button className="small" disabled={busy} onClick={() => resumeReply(m.id)}>{sw.content.trim() ? 'Continue' : 'Try again'}</button>
         </div>
       )}

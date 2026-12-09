@@ -58,15 +58,17 @@ const STALL_MS = 15000;
  * If the page was away for a while and, once back, nothing arrives within a few seconds, the
  * connection didn't survive (iOS often leaves it hanging): `onStall` is called once.
  */
-export function watchBackground(onStall: () => void): { bump: () => void; stop: () => void } {
-  if (typeof document === 'undefined') return { bump: () => {}, stop: () => {} };
+export function watchBackground(onStall: () => void): { bump: () => void; stop: () => void; wasHidden: () => boolean } {
+  if (typeof document === 'undefined') return { bump: () => {}, stop: () => {}, wasHidden: () => false };
   let hiddenAt = document.visibilityState === 'hidden' ? Date.now() : 0;
+  let everHidden = !!hiddenAt;
   let lastByte = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let done = false;
   const onChange = () => {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
+      everHidden = true;
       clearTimeout(timer);
       return;
     }
@@ -86,6 +88,8 @@ export function watchBackground(onStall: () => void): { bump: () => void; stop: 
   addEventListener('pageshow', onChange);
   return {
     bump: () => { lastByte = Date.now(); },
+    /** Whether the app went to the background (or was there) at any point while watching. */
+    wasHidden: () => everHidden || document.visibilityState === 'hidden',
     stop: () => {
       done = true;
       clearTimeout(timer);

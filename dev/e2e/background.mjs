@@ -44,7 +44,19 @@ await vis('visible');
 await lastHas('and then it continued', 25000);
 console.log('hang: OK');
 
-// 3. Fold the message box away and bring it back.
+// 3. The app goes to the background while the model is still thinking and the connection is
+// cut: no rate-limit error, and the reply is written once the app is back.
+await p.locator('.composer textarea').fill('Then DROPTHINK');
+await p.locator('.composer button.primary').click();
+await p.waitForFunction(() => document.querySelectorAll('.msg-assistant').length === 3);
+await vis('hidden');
+await p.waitForTimeout(3500);
+console.log('while away:', await p.locator('.composer textarea').getAttribute('placeholder'));
+await vis('visible');
+await lastHas('You said', 15000);
+console.log('thinkdrop:', (await p.locator('.msg-error').count()) === 0 ? 'OK' : await p.locator('.msg-error').first().innerText());
+
+// 4. Fold the message box away and bring it back.
 await p.locator('.composer-fold').click();
 console.log('folded:', await p.locator('.composer-wrap').isHidden(), await p.locator('.composer-unfold').isVisible());
 await p.screenshot({ path: '/tmp/bg-folded.png' });
