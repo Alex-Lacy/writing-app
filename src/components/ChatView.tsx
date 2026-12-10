@@ -1,5 +1,5 @@
-import { useDeferredValue, useMemo } from 'react';
-import { previewFor, currentChat, modelFor, useStore } from '../store/store';
+import { useDeferredValue, useEffect, useMemo } from 'react';
+import { previewFor, currentChat, modelFor, undoDelete, useStore } from '../store/store';
 import { MessageItem } from './MessageItem';
 import { useStickyScroll } from './useStickyScroll';
 import { Composer } from './Composer';
@@ -50,6 +50,7 @@ export function ChatView() {
         ))}
         {scroll.away && <button className="jump-latest" onClick={scroll.jump}>{streamingId ? '↓ Follow the reply' : '↓ Latest'}</button>}
       </div>
+      <UndoBar />
       {error && (
         <div className="error-bar" onClick={() => useStore.setState({ error: undefined })}>
           {error} <span className="muted">(tap to dismiss)</span>
@@ -57,6 +58,22 @@ export function ChatView() {
       )}
       <SelectionToolbar />
       <Composer />
+    </div>
+  );
+}
+
+/** "Message deleted. Undo" for a few seconds after a delete. */
+function UndoBar() {
+  const d = useStore((s) => s.lastDeleted);
+  useEffect(() => {
+    if (!d) return;
+    const t = setTimeout(() => useStore.getState().lastDeleted === d && useStore.setState({ lastDeleted: undefined }), 12_000);
+    return () => clearTimeout(t);
+  }, [d]);
+  if (!d) return null;
+  return (
+    <div className="undo-bar" role="status">
+      {d.label} <button className="small" onClick={() => void undoDelete()}>Undo</button>
     </div>
   );
 }

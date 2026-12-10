@@ -12,7 +12,16 @@ async function cachePage(res) {
   const c = await caches.open(CACHE);
   await c.put(PAGE, res.clone());
   // One missing file (say, mid-deploy) mustn't stop the rest; the next visit fills the gap.
-  await Promise.allSettled(assets.map(async (u) => (await c.match(u, { ignoreVary: true })) || c.add(u)));
+  const fill = (list) => Promise.allSettled(list.map(async (u) => (await c.match(u, { ignoreVary: true })) || c.add(u)));
+  await fill(assets);
+  // Parts the app loads only when needed (story files, sync) are named inside its scripts.
+  const parts = [];
+  for (const u of assets.filter((x) => x.endsWith('.js'))) {
+    const js = await (await c.match(u, { ignoreVary: true }))?.text().catch(() => '');
+    for (const m of (js ?? '').matchAll(/["'`]\.\/([\w.-]+\.js)["'`]/g)) parts.push(new URL(`assets/${m[1]}`, self.registration.scope).href);
+  }
+  assets.push(...new Set(parts.filter((x) => !assets.includes(x))));
+  await fill(assets);
   for (const req of await c.keys()) if (req.url.includes('/assets/') && !assets.includes(req.url)) await c.delete(req);
 }
 

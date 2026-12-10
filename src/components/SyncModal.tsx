@@ -51,7 +51,8 @@ export function SyncModal() {
     load();
     return onPairsChanged(load);
   }, []);
-  const remember = async (peerId: string, peerName: string) => {
+  const remember = async (peerId: string, peerName: string, key?: string) => {
+    if (key) secret.current = key; // a strong secret agreed while pairing by code
     if (!secret.current) return;
     const old = (await listPairs()).find((p) => p.peerId === peerId);
     await savePair({ peerId, peerName, secret: secret.current, pairedAt: old?.pairedAt ?? Date.now(), lastSync: Date.now() });
@@ -80,8 +81,8 @@ export function SyncModal() {
       link.current = await connect(code, 'host', { relay, turn, pipe, signal: abort.current.signal, onStatus: (status) => setStage({ k: 'host', code, status }) });
       watch(link.current);
       setStage({ k: 'host', code, status: 'Connected. Comparing stories…' });
-      const r = await hostReview(link.current);
-      await remember(r.remote.deviceId, r.remote.deviceName);
+      const r = await hostReview(link.current, true);
+      await remember(r.remote.deviceId, r.remote.deviceName, r.pairKey);
       setChoices({});
       setStage({ k: 'review', r, relayed: link.current.relayed });
     } catch (e) {
@@ -97,7 +98,7 @@ export function SyncModal() {
     try {
       link.current = await connect(code, 'guest', { relay, turn, pipe, signal: abort.current.signal, onStatus: (status) => setStage({ k: 'guest', status }) });
       serving.current = true;
-      const summary = await guestServe(link.current, (status) => setStage({ k: 'guest', status }), (id, name) => void remember(id, name));
+      const summary = await guestServe(link.current, (status) => setStage({ k: 'guest', status }), (id, name, key) => void remember(id, name, key), true);
       serving.current = false;
       setStage({ k: 'done', summary });
     } catch (e) {
@@ -209,7 +210,8 @@ export function SyncModal() {
                   <b>Your devices</b>
                   {pairs.map((p) => (
                     <div key={p.peerId} className="row sync-pair">
-                      <span className="grow">{p.peerName} <span className="muted small">· {p.lastSync ? `synced ${new Date(p.lastSync).toLocaleString()}` : `paired ${new Date(p.pairedAt).toLocaleDateString()}`}</span></span>
+                      <span className="grow">{p.peerName} <span className="muted small">· {p.lastSync ? `synced ${new Date(p.lastSync).toLocaleString()}` : `paired ${new Date(p.pairedAt).toLocaleDateString()}`}</span>
+                        {p.secret.length <= 12 && <span className="muted small"><br />Paired by an older version: sync once with a code (Show code) to give it a stronger key.</span>}</span>
                       <button className="primary" disabled={pipe === false} onClick={() => void callPair(p)}>Sync now</button>
                       <button className="small ghost" title="Stop syncing with this device without a code" onClick={() => confirm(`Forget ${p.peerName}? You'll need a code to sync with it again.`) && void forgetPair(p.peerId)}>Forget</button>
                     </div>
@@ -256,7 +258,7 @@ export function SyncModal() {
               {snapAt && (
                 <p className="small muted">
                   Last sync on this device: {new Date(snapAt).toLocaleString()}.{' '}
-                  <button className="small ghost" onClick={async () => confirm('Put every story back exactly as it was before the last sync on this device?') && (await undoLastSync()) && (setSnapAt(undefined), setStage({ k: 'done', summary: 'Undone: stories are back as they were before the last sync.' }))}>Undo it</button>
+                  <button className="small ghost" onClick={async () => confirm('Put the stories and books the last sync changed on this device back as they were? Stories it did not touch stay as they are.') && (await undoLastSync()) && (setSnapAt(undefined), setStage({ k: 'done', summary: 'Undone: what the last sync changed is back as it was.' }))}>Undo it</button>
                 </p>
               )}
               <details className="muted small">
@@ -293,7 +295,7 @@ export function SyncModal() {
           {stage.k === 'done' && (
             <>
               <p>{stage.summary}</p>
-              <p className="muted small">A copy of everything from before this sync was saved on this device; "Undo it" in Sync puts it back.</p>
+              <p className="muted small">A copy of what this sync changed was saved on this device first; "Undo it" in Sync puts it back.</p>
               <button className="primary" onClick={() => ui.openSync(false)}>Close</button>
             </>
           )}

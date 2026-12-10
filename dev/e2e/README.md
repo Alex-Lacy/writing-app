@@ -15,6 +15,7 @@ Set `CHROME` to your Chrome or Chromium binary if it isn't `/usr/bin/google-chro
 - `catchup-resume.mjs`: a catch-up cut short by a reload comes back with what was done, keeps the Codex entries found so far, and Continue reads only the rest
 - `knockstale.mjs`: "Sync now" still works when an earlier sync request is left waiting at the relay
 - `mobile.mjs`: phone layout screenshots
+- `stall.mjs`: a reply that goes silent with the app in front is picked up after two minutes (takes about two and a half)
 - `background.mjs`: a reply whose connection is cut or left hanging (phone switching apps) picks up where it stopped; folding the message box on phones
 - `offline.mjs`: first launch offline (needs `npx vite preview --port 4173 --host localhost` on a build)
 - `update.mjs`: the "new version available" banner appears after a rebuild, and tapping it reloads into the new version with drafts kept (needs `vite preview` like `offline.mjs`)

@@ -13,7 +13,7 @@ vi.mock('../providers/openai', async (orig) => ({
   },
 }));
 
-const { findModel, modelFor, useStore, newChat, send, continueReply, deleteChat, selectChat, updateChat, SAVE_EVERY_MS, withAttachments, insertMessage, duplicateChat } = await import('./store');
+const { findModel, modelFor, undoDelete, deleteMessage, deleteFrom, useStore, newChat, send, continueReply, deleteChat, selectChat, updateChat, SAVE_EVERY_MS, withAttachments, insertMessage, duplicateChat } = await import('./store');
 const { repo } = await import('../db/db');
 
 const words = (text: string): (() => AsyncGenerator<StreamEvent>) => async function* () {
@@ -184,5 +184,22 @@ describe('a story synced from another device', () => {
   it('falls back to the default model when this device lacks it', () => {
     const s = { ...useStore.getState(), models, settings: { ...useStore.getState().settings, defaultModelKey: 'pHere::other' } };
     expect(modelFor({ modelKey: 'pThere::missing' } as never, s)?.key).toBe('pHere::other');
+  });
+});
+
+describe('deleting', () => {
+  it('Undo puts a deleted message, or a run of them, back in place', async () => {
+    for (const t of ['One.', 'Two.', 'Three.']) await insertMessage('assistant', t);
+    const ids = useStore.getState().messages.map((m) => m.id);
+    await deleteMessage(ids[1]);
+    expect(useStore.getState().lastDeleted?.label).toBe('Message deleted.');
+    await undoDelete();
+    expect(useStore.getState().messages.map((m) => m.swipes[0].content)).toEqual(['One.', 'Two.', 'Three.']);
+    await deleteFrom(ids[1]);
+    expect(useStore.getState().messages).toHaveLength(1);
+    await undoDelete();
+    expect(useStore.getState().messages.map((m) => m.id)).toEqual(ids);
+    const { repo } = await import('../db/db');
+    expect((await repo.messages(useStore.getState().currentChatId!)).length).toBe(3);
   });
 });

@@ -40,6 +40,8 @@ interface State {
   messages: Message[];
   streamingId?: string;
   error?: string;
+  /** The last delete of messages or a version, for Undo (until the next one, or a story switch). */
+  lastDeleted?: { chatId: string; label: string; messages: Message[] };
   sidebarOpen: boolean;
   panel: Panel;
   settingsOpen: boolean;
@@ -299,7 +301,7 @@ export async function selectChat(id: string, reload = false) {
   }
   if (get().streamingId) stop();
   const [messages, suggestions, helperThreads] = await Promise.all([repo.messages(id), repo.byChat('suggestions', id), repo.byChat('helperThreads', id)]);
-  set({ currentChatId: id, messages, suggestions, helperThreads, sidebarOpen: false, error: undefined, lastContext: undefined });
+  set({ currentChatId: id, messages, suggestions, helperThreads, sidebarOpen: false, error: undefined, lastContext: undefined, lastDeleted: undefined });
 }
 
 export async function updateChat(patch: Partial<Chat>, id = get().currentChatId) {
@@ -750,7 +752,8 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
         swipe = { ...swipe, finishReason: ev.finishReason };
         if (ev.usage?.prompt_tokens) {
           swipe.usage = { prompt: ev.usage.prompt_tokens, completion: ev.usage.completion_tokens };
-          calibrate(JSON.stringify(ctx.messages).length, ev.usage.prompt_tokens);
+          // Pictures count as tokens in ways text length can't predict: only text-only requests teach the estimate.
+          if (!ctx.messages.some((m) => Array.isArray(m.content) && m.content.some((c) => c.type === 'image_url'))) calibrate(JSON.stringify(ctx.messages).length, ev.usage.prompt_tokens);
         }
       }
       paint();
@@ -871,10 +874,21 @@ export async function swipe(id: string, dir: -1 | 1) {
   await markSummaryStale(m.chatId, id);
 }
 
+/** Puts back what the last delete took (messages, or a message's deleted version). */
+export async function undoDelete() {
+  const d = get().lastDeleted;
+  if (!d) return;
+  set({ lastDeleted: undefined });
+  for (const m of d.messages) await repo.put('messages', m);
+  if (get().currentChatId === d.chatId)
+    set({ messages: [...get().messages.filter((x) => !d.messages.some((y) => y.id === x.id)), ...d.messages].sort((a, b) => a.order - b.order) });
+}
+
 export async function deleteSwipe(id: string) {
   const m = get().messages.find((x) => x.id === id);
   if (!m) return;
   if (m.swipes.length <= 1) return deleteMessage(id);
+  set({ lastDeleted: { chatId: m.chatId, label: 'Version deleted.', messages: [m] } });
   const swipes = m.swipes.filter((_, i) => i !== m.activeSwipe);
   await putMessage({ ...m, swipes, activeSwipe: Math.min(m.activeSwipe, swipes.length - 1) });
   await markSummaryStale(m.chatId, id);
@@ -902,6 +916,8 @@ export async function markSummaryStale(chatId: string, messageId: string) {
 }
 
 export async function deleteMessage(id: string) {
+  const m = get().messages.find((x) => x.id === id);
+  if (m) set({ lastDeleted: { chatId: m.chatId, label: 'Message deleted.', messages: [m] } });
   set({ messages: get().messages.filter((x) => x.id !== id) });
   await repo.del('messages', id);
 }
@@ -912,7 +928,7 @@ export async function deleteFrom(id: string) {
   const idx = all.findIndex((m) => m.id === id);
   if (idx < 0) return;
   const gone = all.slice(idx);
-  set({ messages: all.slice(0, idx) });
+  set({ messages: all.slice(0, idx), lastDeleted: { chatId: gone[0].chatId, label: `${gone.length} message${gone.length === 1 ? '' : 's'} deleted.`, messages: gone } });
   for (const m of gone) await repo.del('messages', m.id);
 }
 

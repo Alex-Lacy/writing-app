@@ -10,7 +10,8 @@ export default {
     const allowed = env.ALLOWED_ORIGIN || '*';
     const origin = req.headers.get('Origin') || '';
     const cors = { 'Access-Control-Allow-Origin': allowed === '*' ? '*' : allowed, 'Content-Type': 'application/json; charset=utf-8' };
-    if (allowed !== '*' && origin && origin !== allowed) return new Response(JSON.stringify({ error: 'Not allowed from this site.' }), { status: 403, headers: cors });
+    // Browsers always send Origin on these requests; one without it is a script, not your app.
+    if (allowed !== '*' && origin !== allowed) return new Response(JSON.stringify({ error: 'Not allowed from this site.' }), { status: 403, headers: cors });
     if (req.method === 'OPTIONS') return new Response(null, { headers: { ...cors, 'Access-Control-Allow-Methods': 'GET' } });
     const u = new URL(req.url);
     try {
