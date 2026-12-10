@@ -19,7 +19,15 @@ export type Unit = StoryUnit | BookUnit | StyleUnit | HelperUnit | PresetUnit | 
 export const LIB_LIST = { style: 'styles', helper: 'helpers' } as const;
 
 export interface ManifestItem { id: string; kind: Unit['kind']; title: string; hash: string; updatedAt: number; words?: number }
-export interface Manifest { deviceId: string; deviceName: string; items: ManifestItem[]; /** Deleted here: id -> when. */ gone: Record<string, number> }
+export interface Manifest {
+  deviceId: string;
+  deviceName: string;
+  items: ManifestItem[];
+  /** Deleted here: id -> when. */
+  gone: Record<string, number>;
+  /** This device's base for each device it has synced with (peer id -> unit id -> fingerprint). */
+  bases?: Record<string, Record<string, string>>;
+}
 
 /** Per-device bookkeeping that shouldn't count as a change. */
 const LOCAL_CHAT_FIELDS = ['updatedAt', 'proofChecked', 'wordsSinceCheck', 'checkedUpTo', 'num'] as const;
@@ -76,7 +84,7 @@ export async function loadUnits(): Promise<Unit[]> {
   return out;
 }
 
-export async function manifestOf(units: Unit[], deviceId: string, deviceName: string, gone: Record<string, number>): Promise<Manifest> {
+export async function manifestOf(units: Unit[], deviceId: string, deviceName: string, gone: Record<string, number>, bases?: Manifest['bases']): Promise<Manifest> {
   const items = await Promise.all(
     units.map(async (u) => ({
       id: u.id,
@@ -87,7 +95,18 @@ export async function manifestOf(units: Unit[], deviceId: string, deviceName: st
       words: u.kind === 'story' ? wordsOf(u.messages) : undefined,
     })),
   );
-  return { deviceId, deviceName, items, gone };
+  return { deviceId, deviceName, items, gone, bases };
+}
+
+/**
+ * The base both devices still agree on. After "Undo it" on one device, that device forgets the
+ * base of what it put back, so the two disagree there: such units are compared as changed on both
+ * (merged when one side only added messages, else a choice) instead of the older copy overwriting
+ * the newer one. A device too old to send its base leaves ours as it is.
+ */
+export function agreedBase(mine: Record<string, string>, theirs?: Record<string, string>): Record<string, string> {
+  if (!theirs) return mine;
+  return Object.fromEntries(Object.entries(mine).filter(([id, h]) => theirs[id] === h));
 }
 
 // ---------- Planning ----------

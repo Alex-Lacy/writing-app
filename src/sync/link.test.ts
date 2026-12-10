@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diagnose } from './link';
+import { b64, diagnose, unb64 } from './link';
 
 const host = (a: string) => ({ type: 'host', address: a });
 const pub = (a: string) => ({ type: 'srflx', address: a });
@@ -18,5 +18,14 @@ describe('why two devices could not connect', () => {
   });
   it('same network, both shared: the router keeps devices apart', () => {
     expect(diagnose([host('192.168.1.2'), pub('1.1.1.1')], [host('192.168.1.3'), pub('1.1.1.1')], 'failed', 'host').hint).toMatch(/isolation/);
+  });
+});
+
+describe('encoding long messages for the relay', () => {
+  it('round-trips a long story without overflowing the call stack', () => {
+    const bytes = new Uint8Array(400_000).map((_, i) => (i * 31) % 256);
+    const text = b64(bytes);
+    expect(text.length).toBe(Math.ceil(bytes.length / 3) * 4);
+    expect(unb64(text)).toEqual(bytes);
   });
 });

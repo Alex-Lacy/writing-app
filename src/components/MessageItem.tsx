@@ -1,6 +1,7 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import { renderMarkdown } from '../lib/markdown';
 import {
+  findModel,
   ui, continueReply, resumeReply, duplicateChat, deleteFrom, deleteMessage, deleteSwipe, editMessage, modelLabel, regenerate, swipe, useStore,
 } from '../store/store';
 import { activeSwipe, type Message } from '../types';
@@ -23,7 +24,7 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
   const streaming = useStore((s) => s.streamingId === m.id);
   const busy = useStore((s) => !!s.streamingId);
   const resuming = useStore((s) => !!s.resuming);
-  const model = useStore((s) => s.models.find((x) => x.key === activeSwipe(m).modelKey));
+  const model = useStore((s) => findModel(activeSwipe(m).modelKey, s.models));
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [copied, setCopied] = useState(false);

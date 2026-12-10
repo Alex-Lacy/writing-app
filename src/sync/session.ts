@@ -5,7 +5,7 @@ import { repo, type BackupData } from '../db/db';
 import { uid } from '../lib/id';
 import { init, selectChat, useStore } from '../store/store';
 import type { Link } from './link';
-import { hashUnit, LIB_LIST, loadUnits, manifestOf, mergeStories, plan, type Manifest, type PlanItem, type HelperUnit, type StoryUnit, type StyleUnit, type Unit } from './units';
+import { agreedBase, hashUnit, LIB_LIST, loadUnits, manifestOf, mergeStories, plan, type Manifest, type PlanItem, type HelperUnit, type StoryUnit, type StyleUnit, type Unit } from './units';
 
 export interface Me { deviceId: string; deviceName: string }
 
@@ -48,7 +48,9 @@ async function localManifest(): Promise<{ units: Unit[]; manifest: Manifest }> {
   const m = await me();
   const units = await loadUnits();
   const gone = (await repo.kvGet<Record<string, number>>('syncGone')) ?? {};
-  return { units, manifest: await manifestOf(units, m.deviceId, m.deviceName, gone) };
+  const bases: Record<string, Record<string, string>> = {};
+  for (const p of await listPairs()) bases[p.peerId] = (await repo.kvGet<Record<string, string>>(baseKey(p.peerId))) ?? {};
+  return { units, manifest: await manifestOf(units, m.deviceId, m.deviceName, gone, bases) };
 }
 
 type Wire =
@@ -76,7 +78,8 @@ export async function hostReview(link: Link): Promise<Review & { here: Unit[]; t
   const helloP = link.next<Extract<Wire, { type: 'hello' }>>(is('hello'));
   await link.send({ type: 'hello', manifest } satisfies Wire);
   const remote = (await helloP).manifest;
-  const base = (await repo.kvGet<Record<string, string>>(baseKey(remote.deviceId))) ?? {};
+  const mineBase = (await repo.kvGet<Record<string, string>>(baseKey(remote.deviceId))) ?? {};
+  const base = agreedBase(mineBase, remote.bases?.[manifest.deviceId]);
   const items: Review['items'] = plan(manifest, remote, base);
   // Fetch what we may take, and both sides of anything changed on both.
   const want = items.filter((x) => x.there && (x.step === 'take' || x.step === 'check' || x.step === 'conflict')).map((x) => x.id);
@@ -133,16 +136,24 @@ export function copyOf(u: Unit, from: string): Unit {
   return s;
 }
 
-async function snapshot() {
-  await repo.kvPut('syncSnapshot', { at: Date.now(), data: await repo.exportAll() });
+async function snapshot(peer: string) {
+  await repo.kvPut('syncSnapshot', { at: Date.now(), peer, data: await repo.exportAll() });
 }
 
 /** Puts back everything as it was before the last sync on this device. */
 export async function undoLastSync() {
-  const snap = await repo.kvGet<{ at: number; data: BackupData }>('syncSnapshot');
+  const snap = await repo.kvGet<{ at: number; peer?: string; data: BackupData }>('syncSnapshot');
   if (!snap) return false;
   await repo.restoreStories(snap.data);
   await repo.kvPut('syncSnapshot', undefined);
+  // What was put back no longer matches what the two devices agreed on: forget those, so the
+  // next sync doesn't take the older copy here for a change and send it over the newer one.
+  const now = new Map((await localManifest()).manifest.items.map((x) => [x.id, x.hash]));
+  for (const peer of snap.peer ? [snap.peer] : (await listPairs()).map((p) => p.peerId)) {
+    const base = (await repo.kvGet<Record<string, string>>(baseKey(peer))) ?? {};
+    for (const [id, h] of Object.entries(base)) if (now.get(id) !== h) delete base[id];
+    await repo.kvPut(baseKey(peer), base);
+  }
   await reload();
   return true;
 }
@@ -226,7 +237,7 @@ export async function hostApply(link: Link, r: Awaited<ReturnType<typeof hostRev
     }
   }
   const counts: Counts = { took: putHere.length, deleted: delHere.length, gave: putThere.length, removed: delThere.length };
-  await snapshot();
+  await snapshot(r.remote.deviceId);
   await writeUnits(putHere, delHere);
   const done = link.next(is('applied'), 300_000);
   await link.send({ type: 'apply', put: putThere, del: delThere, counts } satisfies Wire);
@@ -272,7 +283,7 @@ export async function guestServe(link: Link, onStatus: (s: string) => void, onPe
   onPeer?.(host.deviceId, host.deviceName);
   onStatus(`Connected to ${host.deviceName}. Review and apply the sync there.`);
   return new Promise((res, rej) => {
-    link.onClose = () => rej(new Error('The other device closed the connection.'));
+    link.onClose = (failed) => rej(failed ?? new Error('The other device closed the connection.'));
     link.listen((m) => ['get', 'apply', 'cancel'].includes((m as Wire).type), async (raw) => {
       const m = raw as Wire;
       try {
@@ -280,7 +291,7 @@ export async function guestServe(link: Link, onStatus: (s: string) => void, onPe
         else if (m.type === 'cancel') rej(new Error('Cancelled on the other device.'));
         else if (m.type === 'apply') {
           onStatus('Applying…');
-          await snapshot();
+          await snapshot(host.deviceId);
           await writeUnits(m.put, m.del);
           await link.send({ type: 'applied' } satisfies Wire);
           await finish(link, host.deviceId);

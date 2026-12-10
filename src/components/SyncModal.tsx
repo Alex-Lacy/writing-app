@@ -32,9 +32,9 @@ export function SyncModal() {
   stageNow.current = stage;
   /** Host: if the other device goes away while the sync is under way or waiting for review, say so. */
   const watch = (l: Link) => {
-    l.onClose = () => {
+    l.onClose = (failed) => {
       if (['review', 'applying', 'host', 'guest'].includes(stageNow.current.k))
-        setStage({ k: 'error', message: 'The connection to the other device was lost. Start the sync again on both devices.', midApply: stageNow.current.k === 'applying' });
+        setStage({ k: 'error', message: failed?.message ?? 'The connection to the other device was lost. Start the sync again on both devices.', midApply: stageNow.current.k === 'applying' });
     };
   };
   const [typed, setTyped] = useState('');
