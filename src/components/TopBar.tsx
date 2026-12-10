@@ -1,5 +1,5 @@
 import { useDeferredValue, useMemo } from 'react';
-import { selectChat, replyReserve, saveSettings, previewFor, contextLimitFor, currentChat, modelLabel, ui, updateChat, useStore } from '../store/store';
+import { findModel, selectChat, replyReserve, saveSettings, previewFor, contextLimitFor, currentChat, modelLabel, ui, updateChat, useStore } from '../store/store';
 import { stopJob } from '../ai/jobs';
 
 /** Opens a Helper's conversation, switching story first if it belongs to another. */
@@ -27,7 +27,7 @@ export function TopBar() {
   const used = stats ? stats.tokens.total : 0;
   const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
   const sorted = [...models].sort((a, b) => modelLabel(a).localeCompare(modelLabel(b)));
-  const value = chat?.modelKey ?? defaultKey ?? '';
+  const value = (findModel(chat?.modelKey, models) ?? findModel(defaultKey, models))?.key ?? '';
 
   return (
     <header className="topbar">

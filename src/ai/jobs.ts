@@ -9,7 +9,7 @@ import { streamChat, type ProviderError, type WireMessage } from '../providers/o
 const RETRY_WAITS = [5000, 10000, 20000, 30000];
 import { RECOMMENDED_FEATHERLESS } from '../providers/recommended';
 import type { Chat, Job, ModelEntry, ProviderConfig } from '../types';
-import { modelFor, providerFor, useStore } from '../store/store';
+import { findModel, modelFor, providerFor, useStore } from '../store/store';
 
 export const JOB_LABEL: Record<Job, string> = {
   helper: 'Helper',
@@ -44,7 +44,7 @@ export function jobModel(job: Job, chat?: Chat, o: { noOverride?: boolean; key?:
     if (!key) return undefined;
     // "rec:<id>": a recommended Featherless model, run on the story's Featherless connection.
     if (key.startsWith('rec:')) return storyProvider && /featherless\.ai/i.test(storyProvider.baseUrl) ? withCaps(storyProvider, key.slice(4), s.models) : undefined;
-    const m = s.models.find((x) => x.key === key);
+    const m = findModel(key, s.models);
     // A model removed from "Your models" falls back to the default instead of failing.
     return m ? fromEntry(m, providerFor(m, s)) : undefined;
   };

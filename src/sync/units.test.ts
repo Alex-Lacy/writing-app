@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import type { Chat, Message } from '../types';
-import { hashUnit, mergeStories, plan, stableStringify, type Manifest, type StoryUnit } from './units';
+import { agreedBase, hashUnit, mergeStories, plan, stableStringify, type Manifest, type StoryUnit } from './units';
 
 const item = (id: string, hash: string) => ({ id, kind: 'story' as const, title: id, hash, updatedAt: 0 });
 const man = (items: ReturnType<typeof item>[], gone: Record<string, number> = {}): Manifest => ({ deviceId: 'd', deviceName: 'D', items, gone });
@@ -23,6 +23,23 @@ describe('sync plan', () => {
     expect(steps(plan(man([], { s: 1 }), man([item('s', 'a')]), { s: 'a' }))).toEqual({ s: 'delete-there' });
     expect(steps(plan(man([], { s: 1 }), man([item('s', 'b')]), { s: 'a' }))).toEqual({ s: 'conflict' });
     expect(steps(plan(man([item('s', 'a')]), man([], { s: 1 }), { s: 'a' }))).toEqual({ s: 'delete-here' });
+  });
+});
+
+describe('after Undo on one device', () => {
+  // The phone wrote more (S) and the desk took it; then the desk put back its older copy (O) and
+  // forgot the base for it. The phone still has S as the base.
+  const desk = man([item('s', 'O')]);
+  const phone = man([item('s', 'S')]);
+  it('the desk, as host, no longer sends its older copy over the newer one', () => {
+    expect(steps(plan(desk, phone, agreedBase({}, { s: 'S' })))).toEqual({ s: 'check' });
+  });
+  it('the phone, as host, no longer takes the older copy for a change', () => {
+    expect(steps(plan(phone, desk, agreedBase({ s: 'S' }, {})))).toEqual({ s: 'check' });
+  });
+  it('keeps the base where both still agree, and ours when the other device sends none', () => {
+    expect(agreedBase({ a: '1', b: '2' }, { a: '1', b: '3' })).toEqual({ a: '1' });
+    expect(agreedBase({ a: '1' }, undefined)).toEqual({ a: '1' });
   });
 });
 

@@ -19,8 +19,13 @@ async function digest(text: string) {
   return new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
 }
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
-const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b));
-const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+/** Base64 in slices: spreading a whole long story into one call overflows the browser's argument limit. */
+export function b64(b: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+export const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 async function keysFor(code: string) {
   const c = cleanCode(code);
@@ -88,6 +93,8 @@ export class RelayChannel {
   private key: CryptoKey;
   private role: 'host' | 'guest';
   private sent = 0;
+  /** Why this side stopped sending, when it failed rather than being closed. */
+  error?: Error;
   constructor(base: string, topic: string, key: CryptoKey, role: 'host' | 'guest') {
     this.url = (dir, n) => `${base.replace(/\/$/, '')}/${topic}-${dir}-${n}`;
     this.key = key;
@@ -111,7 +118,8 @@ export class RelayChannel {
         this.sent++;
         this.bufferedAmount -= data.length;
       }
-    } catch {
+    } catch (e) {
+      if (!this.stop.signal.aborted) this.error = e as Error;
       this.end();
     } finally {
       this.sending = false;
@@ -162,7 +170,8 @@ export class Link {
   private waiters: { match: (m: unknown) => boolean; res: (m: unknown) => void; rej: (e: Error) => void }[] = [];
   private closed = false;
   private listener?: { match: (m: unknown) => boolean; h: (m: unknown) => void };
-  onClose?: () => void;
+  /** The other side went away; `failed` says why when sending from here failed. */
+  onClose?: (failed?: Error) => void;
   private ch: RTCDataChannel | RelayChannel;
   private pc?: RTCPeerConnection;
   private size: number;
@@ -175,18 +184,19 @@ export class Link {
     // Each relayed message is its own web request, so send big pieces.
     this.size = pc ? 16_000 : 2_000_000;
     ch.onmessage = (e: { data: unknown }) => this.receive(String(e.data));
-    ch.onclose = () => this.ended();
+    ch.onclose = () => this.ended('error' in ch ? ch.error : undefined);
     // A direct connection can drop without the channel saying so for a long while.
     pc?.addEventListener('iceconnectionstatechange', () => ['failed', 'closed'].includes(pc.iceConnectionState) && this.ended());
   }
   /** The other side went away: whatever was waiting for it fails instead of waiting forever. */
-  private ended() {
+  private ended(why?: Error) {
     if (this.closed) return;
     this.closed = true;
     const w = this.waiters;
     this.waiters = [];
-    w.forEach((x) => x.rej(new Error('The connection to the other device was lost. Start the sync again on both devices.')));
-    this.onClose?.();
+    const msg = why ? `Sending to the other device failed (${why.message}). Start the sync again on both devices.` : 'The connection to the other device was lost. Start the sync again on both devices.';
+    w.forEach((x) => x.rej(new Error(msg)));
+    this.onClose?.(why && new Error(msg));
   }
   private receive(raw: string) {
     let f: { id: string; i: number; n: number; d: string };

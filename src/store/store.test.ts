@@ -13,7 +13,7 @@ vi.mock('../providers/openai', async (orig) => ({
   },
 }));
 
-const { useStore, newChat, send, continueReply, deleteChat, selectChat, updateChat, SAVE_EVERY_MS, withAttachments, insertMessage, duplicateChat } = await import('./store');
+const { findModel, modelFor, useStore, newChat, send, continueReply, deleteChat, selectChat, updateChat, SAVE_EVERY_MS, withAttachments, insertMessage, duplicateChat } = await import('./store');
 const { repo } = await import('../db/db');
 
 const words = (text: string): (() => AsyncGenerator<StreamEvent>) => async function* () {
@@ -169,5 +169,20 @@ describe('branch', () => {
     const s = useStore.getState();
     expect(s.chats.find((x) => x.id === s.currentChatId)?.summary).toEqual([]);
     expect(s.messages.some((m) => m.condensed)).toBe(false);
+  });
+});
+
+describe('a story synced from another device', () => {
+  const models = [
+    { key: 'pHere::deepseek-chat', providerId: 'pHere', modelId: 'deepseek-chat' },
+    { key: 'pHere::other', providerId: 'pHere', modelId: 'other' },
+  ];
+  it('uses the same model on this device when the saved key is from the other device', () => {
+    expect(findModel('pThere::deepseek-chat', models)?.key).toBe('pHere::deepseek-chat');
+    expect(findModel('pHere::other', models)?.key).toBe('pHere::other');
+  });
+  it('falls back to the default model when this device lacks it', () => {
+    const s = { ...useStore.getState(), models, settings: { ...useStore.getState().settings, defaultModelKey: 'pHere::other' } };
+    expect(modelFor({ modelKey: 'pThere::missing' } as never, s)?.key).toBe('pHere::other');
   });
 });

@@ -123,9 +123,22 @@ function save(key: string, value: string) {
 
 export const currentChat = (s: State = get()) => s.chats.find((c) => c.id === s.currentChatId);
 
+/**
+ * The model saved under `key`. Keys hold a per-device provider id, so a story synced from another
+ * device names a model this device doesn't have under that key: the same model id here is used
+ * instead.
+ */
+export function findModel(key: string | undefined, models: ModelEntry[]): ModelEntry | undefined {
+  if (!key) return undefined;
+  const exact = models.find((m) => m.key === key);
+  if (exact) return exact;
+  const id = key.includes('::') ? key.slice(key.indexOf('::') + 2) : undefined;
+  return id ? models.find((m) => m.modelId === id) : undefined;
+}
+
+/** The story's model; one it names that isn't on this device falls back to the default. */
 export function modelFor(chat: Chat | undefined, s: State = get()) {
-  const key = chat?.modelKey ?? s.settings.defaultModelKey;
-  return s.models.find((m) => m.key === key);
+  return findModel(chat?.modelKey, s.models) ?? findModel(s.settings.defaultModelKey, s.models);
 }
 export function providerFor(model: ModelEntry | undefined, s: State = get()) {
   return s.providers.find((p) => p.id === model?.providerId) ?? s.providers.find((p) => p.id === s.settings.activeProviderId);
