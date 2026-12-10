@@ -1,8 +1,8 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { codexBlocks, matchKey, tagsBlocks, triggeredEntries } from '../context/codex';
+import { codexBlocks, matchKey, scanText, tagsBlocks, triggeredEntries } from '../context/codex';
 import { splitReply } from '../features/helper';
-import { nextStretch } from '../features/summary';
+import { keepWordsFor, mergePlan, nextStretch } from '../features/summary';
 import { toSuggestions } from '../features/updates';
 import type { CodexEntry, Message } from '../types';
 import { ownBook, putBook } from './codexStore';
@@ -23,6 +23,13 @@ describe('Codex triggers', () => {
     expect(matchKey(entry({ keys: ['Rell'] }), 'Farrelly')).toBeUndefined();
     expect(matchKey(entry({ keys: ['/kess?ler/i'] }), 'the Kesler crates')).toBe('/kess?ler/i');
     expect(matchKey(entry({ keys: ['Zoë'] }), 'and Zoë said')).toBe('Zoë');
+  });
+  it('scans more short messages, and what the next reply is asked to write about', () => {
+    const short = ['Rell came in.', ...Array.from({ length: 8 }, (_, i) => `Line ${i}.`)];
+    expect(scanText(short)).toContain('Rell');
+    const long = ['Rell came in.', ...Array.from({ length: 4 }, () => 'word '.repeat(500))];
+    expect(scanText(long)).not.toContain('Rell');
+    expect(scanText(long, ['Mara arrives at the docks.', undefined])).toContain('Mara');
   });
   it('keeps always-on and higher-priority entries within the budget', () => {
     const book = { id: 'b', name: 'B', entries: [entry({ name: 'a', keys: ['a'], text: 'x'.repeat(300) }), entry({ name: 'b', keys: ['b'], priority: 5, text: 'x'.repeat(300) }), entry({ name: 'c', alwaysOn: true, text: 'short' })], createdAt: 0, updatedAt: 0 };
@@ -179,6 +186,23 @@ describe('model proposals', () => {
   });
 });
 
+describe('merging summary parts', () => {
+  const parts = (n: number, words = 300) => Array.from({ length: n }, (_, i) => ({ id: `p${i}`, messageIds: [`m${i}`], text: 'word '.repeat(words), createdAt: 0 }));
+  it('waits until the parts outgrow a fifth of the window', () => {
+    expect(mergePlan(parts(10), 32768)).toBeUndefined();
+  });
+  it('on a 32K window, folds only the oldest half into a recap of about a quarter of the room', () => {
+    const p = mergePlan(parts(20), 32768)!;
+    expect(p.take).toBeGreaterThanOrEqual(2);
+    expect(p.take).toBeLessThan(15);
+    expect(p.words).toBeGreaterThanOrEqual(1000);
+    expect(p.words).toBeLessThanOrEqual(2000);
+  });
+  it('never merges the newest two', () => {
+    expect(mergePlan(parts(3, 3000), 8192)!.take).toBe(1);
+  });
+});
+
 describe('auto-summary stretch', () => {
   const msg = (i: number, words: number, role: 'user' | 'assistant' = i % 2 ? 'assistant' : 'user'): Message => ({ id: `m${i}`, chatId: 'c', order: i, role, activeSwipe: 0, swipes: [{ content: 'word '.repeat(words), createdAt: 0 }] });
   it('takes the oldest messages up to a reply past ~3,000 words, keeping the newest six', () => {
@@ -187,6 +211,18 @@ describe('auto-summary stretch', () => {
     expect(s[0].id).toBe('m0');
     expect(s.at(-1)!.role).toBe('assistant');
     expect(s.length).toBe(6);
+  });
+  it('keeps fewer than six whole when they are long, so none is dropped unsummarised', () => {
+    // An imported story in 2,500-word messages on a 32K window: three fit whole.
+    const msgs = Array.from({ length: 10 }, (_, i) => msg(i, 2500, 'assistant'));
+    const covered = new Set<string>();
+    let rest = msgs;
+    for (let s = nextStretch(rest, keepWordsFor(32768)); s.length; s = nextStretch(rest, keepWordsFor(32768))) {
+      s.forEach((m) => covered.add(m.id));
+      rest = rest.map((m) => (covered.has(m.id) ? { ...m, condensed: true } : m));
+    }
+    expect(covered.size).toBe(7);
+    expect(nextStretch(msgs).at(-1)!.id).toBe('m1'); // without a window: the newest six stay
   });
   it('skips messages already summarised and does nothing when too little is left', () => {
     const msgs = Array.from({ length: 8 }, (_, i) => ({ ...msg(i, 40), condensed: i < 1 }));

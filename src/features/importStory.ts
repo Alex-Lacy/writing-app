@@ -7,13 +7,13 @@ import { parseJson, runJob } from '../ai/jobs';
 import { countWords } from '../context/length';
 import { repo } from '../db/db';
 import { uid } from '../lib/id';
-import { currentChat, newChat, updateChat, useStore } from '../store/store';
+import { contextLimitFor, currentChat, newChat, updateChat, useStore } from '../store/store';
 import { accept, addSuggestions } from '../store/suggestions';
 import type { Chat, Message } from '../types';
 import { resumeExtract, startExtract, stopExtract, storyEntries, useExtract } from './extract';
 import { notesFit } from './helperContext';
 import { transcript } from './storyText';
-import { mergeIfFull, needsSummary, nextStretch, writePart } from './summary';
+import { keepWordsFor, mergeIfFull, needsSummary, nextStretch, writePart } from './summary';
 import { toSuggestions, type Proposal } from './updates';
 
 export interface Piece { role: 'user' | 'assistant'; content: string }
@@ -208,7 +208,7 @@ export async function catchUpSummary(chatId: string, signal?: AbortSignal): Prom
     const chat = chatOf(chatId);
     const msgs = await messagesOf(chatId);
     if (!chat || !needsSummary(chat, msgs)) break;
-    const stretch = nextStretch(msgs);
+    const stretch = nextStretch(msgs, keepWordsFor(contextLimitFor(chat)));
     if (!stretch.length) break;
     const done = msgs.findIndex((m) => m.id === stretch.at(-1)!.id) + 1;
     setStep('summary', { note: `Part ${parts + 1}: messages up to ${done} of ${all}…` });

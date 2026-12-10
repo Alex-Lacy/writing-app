@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CODEX_SCAN, CODEX_SHARE } from '../../context/codex';
+import { CODEX_SCAN, CODEX_SCAN_WORDS, CODEX_SHARE } from '../../context/codex';
 import { makeReusable, ownBook, setAttached } from '../../store/codexStore';
 import { currentChat, ui, useStore } from '../../store/store';
 import { CodexEditor } from './CodexEditor';
@@ -18,7 +18,8 @@ export function CodexTab() {
     <div className="panel-body">
       <p className="muted small">
         Entries for characters, places, items and rules. An entry is sent only when one of its trigger words appears in
-        the last {CODEX_SCAN} messages (or always, if you switch that on), so a big Codex costs nothing until it's
+        the last {CODEX_SCAN} messages (more if they're short, about {CODEX_SCAN_WORDS.toLocaleString()} words), the Steering note or the outline's current beat
+        (or always, if you switch that on), so a big Codex costs nothing until it's
         needed. It uses at most {Math.round(CODEX_SHARE * 100)}% of the context.
       </p>
       <section>

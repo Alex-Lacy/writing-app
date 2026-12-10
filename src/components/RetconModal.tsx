@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { pickableModels, jobModelName } from '../ai/jobs';
-import { applyRetcon, ignoreRetcon, retconScope, startRetcon, stopRetcon, undoRetcon, useRetcon } from '../features/retcon';
+import { applyRetcon, ignoreRetcon, noteFromChanges, retconScope, startRetcon, stopRetcon, undoRetcon, useRetcon } from '../features/retcon';
 import { currentChat, saveSettings, ui, useStore } from '../store/store';
 import { SuggestionCard } from './panel/SuggestionCard';
 import { unreject } from '../store/suggestions';
@@ -31,6 +31,7 @@ export function RetconModal() {
   const applied = cards.filter((x) => x.status === 'accepted').length;
   const ignored = cards.filter((x) => x.status === 'rejected' && !x.failed);
   const close = () => ui.openRetcon(undefined);
+  const fromChanges = noteFromChanges(suggestions.filter((x) => x.chatId === chat.id));
   const where = (id?: string) => {
     const i = messages.findIndex((m) => m.id === id);
     return i < 0 ? '' : `Message ${i + 1}`;
@@ -47,6 +48,9 @@ export function RetconModal() {
           <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Mara arrived by train, not by car, and she has never met the captain." />
           {chat.canon?.text.trim() && note.trim() !== chat.canon.text.trim() && (
             <p className="muted small">Bringing recent scenes in line with newer canon? <button className="link small" onClick={() => setNote(chat.canon!.text.trim())}>Use the Canon updates as the note</button>. Older scenes only reach the model through the summary, so the last 10 to 20 messages are usually enough.</p>
+          )}
+          {fromChanges && note.trim() !== fromChanges && (
+            <p className="muted small">Accepted Codex or canon changes lately? <button className="link small" onClick={() => setNote(fromChanges)}>Use the changes you accepted as the note</button> (from the last two days). The Background, Canon updates and the Codex entries for who appears are always sent along.</p>
           )}
           <div className="row retcon-opts">
             <label className="field small"><span>Look through</span>

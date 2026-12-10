@@ -12,6 +12,8 @@ export interface ProviderConfig {
   apiKey: string;
   /** Hard context cap imposed by the provider/plan (tokens). */
   contextLimit: number;
+  /** Join back-to-back messages from the same side before sending (strict-template models). */
+  joinTurns?: boolean;
 }
 
 export interface ModelEntry {

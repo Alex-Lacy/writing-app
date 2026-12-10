@@ -3,7 +3,7 @@
 // everything back.
 import { repo, type BackupData } from '../db/db';
 import { uid } from '../lib/id';
-import { init, selectChat, useStore } from '../store/store';
+import { init, selectChat, useStore, writingInto } from '../store/store';
 import type { Link } from './link';
 import { agreedBase, hashUnit, LIB_LIST, loadUnits, manifestOf, mergeStories, plan, type Manifest, type PlanItem, type HelperUnit, type StoryUnit, type StyleUnit, type Unit } from './units';
 
@@ -58,7 +58,7 @@ type Wire =
   | { type: 'get'; ids: string[] }
   | { type: 'units'; units: Unit[] }
   | { type: 'apply'; put: Unit[]; del: { id: string; kind: Unit['kind'] }[]; counts: Counts }
-  | { type: 'applied' }
+  | { type: 'applied'; skipped?: number; took?: number; deleted?: number }
   | { type: 'final'; manifest: Manifest }
   | { type: 'cancel' };
 const is = (t: Wire['type']) => (m: unknown) => (m as Wire).type === t;
@@ -73,7 +73,7 @@ export interface Review {
 }
 
 /** Host: swaps lists with the guest and works out the plan. */
-export async function hostReview(link: Link): Promise<Review & { here: Unit[]; there: Map<string, Unit>; remote: Manifest }> {
+export async function hostReview(link: Link): Promise<Review & { here: Unit[]; there: Map<string, Unit>; remote: Manifest; mine: Manifest }> {
   const { units, manifest } = await localManifest();
   const helloP = link.next<Extract<Wire, { type: 'hello' }>>(is('hello'));
   await link.send({ type: 'hello', manifest } satisfies Wire);
@@ -104,7 +104,7 @@ export async function hostReview(link: Link): Promise<Review & { here: Unit[]; t
     x.step = h === x.here?.hash ? 'give' : 'take';
     x.why = 'new messages on one device only';
   }
-  return { peer: remote.deviceName, items, here: units, there, remote };
+  return { peer: remote.deviceName, items, here: units, there, remote, mine: manifest };
 }
 
 /** A copy of a unit with new ids, so both versions can be kept. */
@@ -158,6 +158,23 @@ export async function undoLastSync() {
   return true;
 }
 export const lastSnapshotAt = async () => (await repo.kvGet<{ at: number }>('syncSnapshot'))?.at;
+
+/**
+ * Ids that changed on this device since `sent` was taken (edited while the sync was being
+ * reviewed, or a reply being written into it right now). Those are left for the next sync, so a
+ * plan worked out earlier never overwrites them.
+ */
+async function changedSince(sent: Manifest, ids: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const writing = writingInto();
+  if (writing && ids.includes(writing)) out.add(writing);
+  const want = new Set(ids);
+  const was = new Map(sent.items.map((x) => [x.id, x.hash]));
+  const now = new Map<string, string>();
+  for (const u of await loadUnits()) if (want.has(u.id)) now.set(u.id, await hashUnit(u));
+  for (const id of ids) if (now.get(id) !== was.get(id)) out.add(id);
+  return out;
+}
 
 async function writeUnits(put: Unit[], del: { id: string; kind: Unit['kind'] }[]) {
   // Story numbers (#1, #2…) are per device: a story keeps its number here, a new one gets the next.
@@ -236,19 +253,24 @@ export async function hostApply(link: Link, r: Awaited<ReturnType<typeof hostRev
       else if (mine) putThere.push(mine);
     }
   }
-  const counts: Counts = { took: putHere.length, deleted: delHere.length, gave: putThere.length, removed: delThere.length };
+  // Anything changed here since the review is left out on both sides, for the next sync.
+  const ids = [...new Set([...putHere, ...putThere].map((u) => u.id).concat([...delHere, ...delThere].map((d) => d.id)))];
+  const moved = await changedSince(r.mine, ids);
+  const keep = <T extends { id: string }>(xs: T[]) => xs.filter((x) => !moved.has(x.id));
+  const counts: Counts = { took: keep(putHere).length, deleted: keep(delHere).length, gave: keep(putThere).length, removed: keep(delThere).length };
   await snapshot(r.remote.deviceId);
-  await writeUnits(putHere, delHere);
-  const done = link.next(is('applied'), 300_000);
-  await link.send({ type: 'apply', put: putThere, del: delThere, counts } satisfies Wire);
-  await done;
+  await writeUnits(keep(putHere), keep(delHere));
+  const done = link.next<Extract<Wire, { type: 'applied' }>>(is('applied'), 300_000);
+  await link.send({ type: 'apply', put: keep(putThere), del: keep(delThere), counts } satisfies Wire);
+  const answer = await done;
   await finish(link, r.remote.deviceId);
   await reload();
-  return describe(counts);
+  // What the other device actually took (it leaves out what changed there meanwhile).
+  return describe({ ...counts, gave: answer.took ?? counts.gave, removed: answer.deleted ?? counts.removed, skipped: moved.size + (answer.skipped ?? 0) });
 }
 
 /** How many items each side took, from this device's point of view. */
-export interface Counts { took: number; deleted: number; gave: number; removed: number }
+export interface Counts { took: number; deleted: number; gave: number; removed: number; skipped?: number }
 
 function describe(c: Counts) {
   const n = (k: number) => `${k} stor${k === 1 ? 'y or book' : 'ies or books'}`;
@@ -258,7 +280,8 @@ function describe(c: Counts) {
     c.gave && `${n(c.gave)} sent to the other device`,
     c.removed && `${c.removed} deleted on the other device`,
   ].filter(Boolean);
-  return parts.length ? `Done: ${parts.join(', ')}.` : 'Nothing to change: both devices already match.';
+  const later = c.skipped ? ` ${c.skipped} stor${c.skipped === 1 ? 'y was' : 'ies were'} changed during the sync (or being written in), so ${c.skipped === 1 ? 'it was' : 'they were'} left as ${c.skipped === 1 ? 'it is' : 'they are'}: sync again to include ${c.skipped === 1 ? 'it' : 'them'}.` : '';
+  return (parts.length ? `Done: ${parts.join(', ')}.` : c.skipped ? 'Nothing changed.' : 'Nothing to change: both devices already match.') + later;
 }
 
 /** Both sides: swap fresh lists and remember what now matches, as the base for next time. */
@@ -291,12 +314,16 @@ export async function guestServe(link: Link, onStatus: (s: string) => void, onPe
         else if (m.type === 'cancel') rej(new Error('Cancelled on the other device.'));
         else if (m.type === 'apply') {
           onStatus('Applying…');
+          // Changed here since the lists were swapped (or a reply is being written into it): kept.
+          const moved = await changedSince(manifest, [...m.put.map((u) => u.id), ...m.del.map((d) => d.id)]);
+          const put = m.put.filter((u) => !moved.has(u.id));
+          const del = m.del.filter((d) => !moved.has(d.id));
           await snapshot(host.deviceId);
-          await writeUnits(m.put, m.del);
-          await link.send({ type: 'applied' } satisfies Wire);
+          await writeUnits(put, del);
+          await link.send({ type: 'applied', skipped: moved.size, took: put.length, deleted: del.length } satisfies Wire);
           await finish(link, host.deviceId);
           await reload();
-          res(describe({ took: m.counts.gave, deleted: m.counts.removed, gave: m.counts.took, removed: m.counts.deleted }));
+          res(describe({ took: put.length, deleted: del.length, gave: m.counts.took, removed: m.counts.deleted, skipped: moved.size }));
         }
       } catch (e) {
         rej(e as Error);

@@ -1,6 +1,6 @@
 // Device sync faults found in the December audit, against the dev server and the mock relays.
 // A: a synced story's model on the other device. B: Undo on one device, then sync again.
-// C: "Sync now" through the relay with a long story.
+// C: "Sync now" through the relay with a long story. D: an edit on the phone during the review is kept.
 import { chromium } from 'playwright-core';
 const RELAY = 'http://localhost:8787/ntfy';
 const PIPE = 'http://localhost:8787/pipe';
@@ -141,6 +141,36 @@ const errs = [];
     await closeSync(phone); await closeSync(desk);
     console.log(`C phone has the ${words}-word story:`, (await findStory(phone, `Long story ${words}`)) >= 0, '| synced ok:', ok);
   }
+  // ---------- D: the phone edits the story while the desk is reviewing ----------
+  await findStory(desk, 'Alpha one.');
+  await add(desk, 'Delta desk.');
+  await findStory(phone, 'Alpha one.');
+  await openSync(desk);
+  await desk.getByRole('button', { name: 'Show code' }).click();
+  const dcode = (await desk.locator('.sync-code .code').innerText({ timeout: 10000 })).trim();
+  await openSync(phone);
+  await phone.locator('.sync-start input').first().fill(dcode);
+  await phone.getByRole('button', { name: 'Connect' }).click();
+  await desk.waitForSelector('.sync .modal-body >> text=Connected to', { timeout: 60000 });
+  console.log('D plan:', JSON.stringify((await desk.locator('.sync-item').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').slice(0, 90))));
+  await phone.evaluate(async () => {
+    // The app's own copy of the store module (the URL it was loaded with).
+    const url = performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/src/store/store.ts'));
+    const st = await import(url);
+    const m = st.useStore.getState().messages.at(-1);
+    await st.editMessage(m.id, `${m.swipes[m.activeSwipe].content} Edited on the phone during the review.`);
+  });
+  await desk.getByRole('button', { name: /Sync now/ }).click();
+  await desk.waitForSelector('.sync .modal-body >> text=/Done|Nothing/', { timeout: 60000 });
+  await phone.waitForSelector('.sync .modal-body >> text=/Done|Nothing/', { timeout: 60000 });
+  console.log('D desk says:', (await desk.locator('.sync .modal-body p').first().innerText()).slice(0, 220));
+  console.log('D phone says:', (await phone.locator('.sync .modal-body p').first().innerText()).slice(0, 220));
+  await desk.getByRole('button', { name: 'Close' }).click();
+  await phone.getByRole('button', { name: 'Close' }).click();
+  await findStory(phone, 'Alpha one.');
+  const pt = (await texts(phone)).join(' | ');
+  console.log('D phone kept its edit:', pt.includes('Edited on the phone during the review'), '| desk change not forced over it:', !pt.includes('Delta desk.'));
+
   console.log('page errors:', errs);
   await b.close();
 })().catch((e) => { console.error('SCRIPT ERROR', e); process.exit(1); });

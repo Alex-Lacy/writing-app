@@ -31,10 +31,26 @@ async function messagesOf(chatId: string): Promise<Message[]> {
   return chatId === s.currentChatId ? s.messages : repo.messages(chatId);
 }
 
-/** The oldest stretch of messages not yet covered by a summary, ending at a reply where possible. */
-export function nextStretch(msgs: Message[]): Message[] {
+/** Words of the newest messages kept whole for a window: about a third of it. */
+export const keepWordsFor = (limit: number) => Math.round(limit * 0.35 * 0.75);
+
+/**
+ * The oldest stretch of messages not yet covered by a summary, ending at a reply where possible.
+ * The newest KEEP_RECENT messages are never summarised, or fewer (at least two) when they are long
+ * and wouldn't fit together in `keepWords`: otherwise long imported messages could be dropped from
+ * the context without ever being summarised.
+ */
+export function nextStretch(msgs: Message[], keepWords = Infinity): Message[] {
   const open = msgs.filter((m) => !m.condensed && msgText(m));
-  const candidates = open.slice(0, Math.max(0, open.length - KEEP_RECENT));
+  let keep = 0;
+  let kept = 0;
+  while (keep < Math.min(KEEP_RECENT, open.length)) {
+    const w = countWords(msgText(open[open.length - 1 - keep]));
+    if (keep >= 2 && kept + w > keepWords) break;
+    kept += w;
+    keep++;
+  }
+  const candidates = open.slice(0, Math.max(0, open.length - keep));
   const out: Message[] = [];
   let words = 0;
   for (const m of candidates) {
@@ -83,7 +99,7 @@ export async function summariseNext(chatId: string, opts: { force?: boolean } = 
   if (cards.some((x) => x.status === 'pending' && x.target.kind === 'summary' && !x.target.replaces?.length)) return 'A summary is waiting for your review in Suggestions.';
   const msgs = await messagesOf(chatId);
   if (!opts.force && !needsSummary(chat, msgs)) return 'Not needed yet.';
-  const stretch = nextStretch(msgs);
+  const stretch = nextStretch(msgs, keepWordsFor(contextLimitFor(chat)));
   if (!stretch.length) return 'Not enough older story to summarise yet (the newest messages are always kept in full).';
   // A summary of this same stretch was rejected: don't keep offering it after every reply.
   if (!opts.force && cards.some((x) => x.status === 'rejected' && x.target.kind === 'summary' && !x.target.replaces && x.target.part.messageIds[0] === stretch[0].id)) return 'Rejected before.';
@@ -100,29 +116,48 @@ export async function summariseNext(chatId: string, opts: { force?: boolean } = 
   return true;
 }
 
+/**
+ * Which parts to merge, and how long the merged recap should be, when the parts outgrow their room.
+ * Only the oldest parts making up about half the room are merged (never the newest two), into a
+ * recap of about a quarter of the room: the older story is folded in steps, not all at once into a
+ * few hundred words. Exported for tests.
+ */
+export function mergePlan(parts: SummaryPart[], limit: number): { take: number; words: number } | undefined {
+  if (parts.length < 3) return undefined;
+  const room = limit * SUMMARY_SHARE;
+  const used = estimateTokens(parts.map((p) => p.text).join('\n\n'));
+  if (used <= room) return undefined;
+  let take = 0;
+  let sum = 0;
+  while (take < parts.length - 2 && sum < room / 2) sum += estimateTokens(parts[take++].text);
+  take = Math.max(1, Math.min(Math.max(take, 2), parts.length - 2));
+  // About a quarter of the room, in words (~0.75 a token), between 400 and 2,000.
+  const words = Math.round(Math.min(2000, Math.max(400, room * 0.25 * 0.75)) / 50) * 50;
+  return { take, words };
+}
+
 /** Merges the oldest parts into one "Earlier story" recap when the parts use too much room. */
 export async function mergeIfFull(chatId: string, watched?: boolean) {
   const chat = useStore.getState().chats.find((c) => c.id === chatId);
   const parts = chat?.summary ?? [];
-  if (!chat || parts.length < 3) return;
-  const used = estimateTokens(parts.map((p) => p.text).join('\n\n'));
-  if (used <= contextLimitFor(chat) * SUMMARY_SHARE) return;
-  const old = parts.slice(0, parts.length - 2);
+  const p = chat && mergePlan(parts, contextLimitFor(chat));
+  if (!chat || !p) return;
+  const old = parts.slice(0, p.take);
   const res = await runJob({
     job: 'summary',
     chat,
     label: 'Merging older summaries',
     watched,
-    maxTokens: 1200,
+    maxTokens: Math.max(1200, p.words * 2),
     temperature: 0.3,
     messages: [
       { role: 'system', content: SYSTEM },
-      { role: 'user', content: `Merge these consecutive recaps into one recap of about 400 words. Keep every name and every fact that could matter later; drop moment-to-moment detail.\n\n${old.map((p, i) => `## Part ${i + 1}\n${p.text}`).join('\n\n')}` },
+      { role: 'user', content: `Merge these consecutive recaps into one recap of about ${p.words} words. Keep every name and every fact that could matter later; drop moment-to-moment detail.\n\n${old.map((x, i) => `## Part ${i + 1}\n${x.text}`).join('\n\n')}` },
     ],
   });
   if (!res.text) return;
-  const part: SummaryPart = { id: uid(), messageIds: old.flatMap((p) => p.messageIds), text: res.text, merged: true, createdAt: Date.now() };
-  const [card] = await addSuggestions(chatId, [{ source: 'summary', target: { kind: 'summary', part, replaces: old.map((p) => p.id) }, before: old.map((p) => p.text).join('\n\n'), after: part.text, reason: `Merged ${old.length} older summary parts to save room.` }]);
+  const part: SummaryPart = { id: uid(), messageIds: old.flatMap((x) => x.messageIds), text: res.text, merged: true, createdAt: Date.now() };
+  const [card] = await addSuggestions(chatId, [{ source: 'summary', target: { kind: 'summary', part, replaces: old.map((x) => x.id) }, before: old.map((x) => x.text).join('\n\n'), after: part.text, reason: `Merged ${old.length} older summary parts to save room.` }]);
   await accept(card.id);
 }
 
