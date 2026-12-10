@@ -82,8 +82,14 @@ export const moveBefore = (moves: { name: string; from: string }[]) => moves.map
 
 type NewSuggestion = Omit<Suggestion, 'id' | 'chatId' | 'status' | 'createdAt'>;
 
-/** Turns model proposals into suggestion cards, skipping duplicates and anything malformed. */
-export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion['source'] = 'updates'): NewSuggestion[] {
+/**
+ * Turns model proposals into suggestion cards, skipping duplicates and anything malformed. At most
+ * `limit` proposals are read (automatic checks stay short; a Helper asked for a batch gets more).
+ * Proposals that name something that isn't there are listed in `skipped`, to tell the person.
+ */
+export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion['source'] = 'updates', o: { limit?: number; skipped?: string[] } = {}): NewSuggestion[] {
+  const limit = o.limit ?? 8;
+  const skip = (why: string) => o.skipped?.push(why);
   const s = useStore.getState();
   const books = codexBooksFor(chat, s);
   const find = (name: string) => {
@@ -93,7 +99,9 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
   };
   const pendingNames = new Set(s.suggestions.filter((x) => x.chatId === chat.id && x.status === 'pending' && x.target.kind === 'codex-add').map((x) => (x.target as { entry: { name: string } }).entry.name.toLowerCase()));
   const out: NewSuggestion[] = [];
-  for (const p of Array.isArray(props) ? props.slice(0, 8) : []) {
+  const list = Array.isArray(props) ? props : [];
+  if (list.length > limit) skip(`${list.length - limit} more suggestion${list.length - limit === 1 ? '' : 's'} past the first ${limit} (ask again for the rest)`);
+  for (const p of list.slice(0, limit)) {
     if (!p || typeof p !== 'object') continue;
     const keys = Array.isArray((p as { keys?: unknown }).keys) ? ((p as { keys: unknown[] }).keys.filter((k) => typeof k === 'string') as string[]) : undefined;
     if (p.type === 'codex-add' && p.name && p.text) {
@@ -107,14 +115,18 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
       }
     } else if (p.type === 'codex-edit' && p.entry && p.text) {
       const hit = find(p.entry);
-      if (hit && hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys?.length ? keys : hit.e.keys } }, before: hit.e.text, after: p.text, reason: p.reason });
+      if (!hit) skip(`an edit to "${p.entry}", which isn't in the Codex`);
+      else if (hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys?.length ? keys : hit.e.keys } }, before: hit.e.text, after: p.text, reason: p.reason });
     } else if (p.type === 'codex-remove' && p.entry) {
       const hit = find(p.entry);
-      if (hit) out.push({ source, target: { kind: 'codex-remove', bookId: hit.b.id, entryId: hit.e.id }, before: hit.e.text, after: '', reason: p.reason });
+      if (!hit) skip(`removing "${p.entry}", which isn't in the Codex`);
+      else out.push({ source, target: { kind: 'codex-remove', bookId: hit.b.id, entryId: hit.e.id }, before: hit.e.text, after: '', reason: p.reason });
     } else if (p.type === 'codex-move' && typeof p.folder === 'string') {
       // One card per destination folder; entries already there are skipped.
       const to = normFolder(p.folder);
       const names = [...(Array.isArray(p.entries) ? p.entries : []), ...(p.entry ? [p.entry] : [])].filter((n) => typeof n === 'string');
+      const missing = names.filter((n) => !find(n));
+      if (missing.length) skip(`moving ${missing.map((n) => `"${n}"`).join(', ')}, not in the Codex`);
       const moves = names.flatMap((n) => {
         const hit = find(n);
         const from = normFolder(hit?.e.folder);
@@ -125,7 +137,8 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
       out.push({ source, target: { kind: p.type }, before: chat.writing[p.type], after: p.text, reason: p.reason });
     } else if (p.type === 'summary-edit' && typeof p.text === 'string' && p.text.trim()) {
       const old = chat.summary?.[Number(p.part) - 1];
-      if (old && old.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'summary', part: { ...old, id: newEntry().id, text: p.text.trim(), stale: false, createdAt: Date.now() }, replaces: [old.id] }, before: old.text, after: p.text.trim(), reason: p.reason });
+      if (!old) skip(`an edit to summary part ${p.part}, which doesn't exist`);
+      else if (old.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'summary', part: { ...old, id: newEntry().id, text: p.text.trim(), stale: false, createdAt: Date.now() }, replaces: [old.id] }, before: old.text, after: p.text.trim(), reason: p.reason });
     } else if (p.type === 'canon' && typeof p.text === 'string' && p.text.trim() && p.text.trim() !== (chat.canon?.text ?? '').trim()) {
       out.push({ source, target: { kind: 'canon' }, before: chat.canon?.text ?? '', after: p.text.trim(), reason: p.reason });
     } else if (p.type === 'system' && p.text && p.text.trim() !== chat.systemPrompt.trim()) {
@@ -136,7 +149,10 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
       out.push({ source, target: { kind: 'style-add', module: { id: newEntry().id, name: p.name.trim() } as StyleModule }, before: '', after: p.text, reason: p.reason });
     } else if ((p.type === 'style-edit' || p.type === 'style-on' || p.type === 'style-off') && p.style) {
       const mod = (s.settings.styles ?? []).find((m) => m.name.trim().toLowerCase() === p.style.trim().toLowerCase());
-      if (!mod) continue;
+      if (!mod) {
+        skip(`a change to the Style module "${p.style}", which isn't in the Library`);
+        continue;
+      }
       if (p.type === 'style-edit' && p.text && p.text.trim() !== mod.text.trim()) out.push({ source, target: { kind: 'style-edit', styleId: mod.id, name: mod.name }, before: mod.text, after: p.text, reason: p.reason });
       if (p.type !== 'style-edit' && (p.type === 'style-on') !== !!chat.styleIds?.includes(mod.id)) out.push({ source, target: { kind: 'style-toggle', styleId: mod.id, name: mod.name, on: p.type === 'style-on' }, before: '', after: '', reason: p.reason });
     } else if (p.type === 'outline' && typeof p.text === 'string' && p.text.trim() && p.text.trim() !== (chat.outline?.text ?? '').trim()) {

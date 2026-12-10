@@ -94,7 +94,7 @@ export function jobThinkingExtra(job: Job, m: JobModel, think = THINKS[job]): Re
 
 let chain: Promise<unknown> = Promise.resolve();
 /** The job using the provider right now, if any. */
-let running: { job: Job; abort: AbortController } | undefined;
+let running: { job: Job; abort: AbortController; watched?: boolean } | undefined;
 /** A story reply is about to start; jobs hold back. */
 let storyWaiting = false;
 
@@ -112,7 +112,7 @@ async function waitForStoryReply() {
  */
 export async function makeRoomForStory(cancelled: () => boolean = () => false): Promise<void> {
   storyWaiting = true;
-  if (running && BACKGROUND.includes(running.job)) running.abort.abort();
+  if (running && BACKGROUND.includes(running.job) && !running.watched) running.abort.abort();
   while (running && !cancelled()) await new Promise((r) => setTimeout(r, 200));
 }
 /** The story reply has started (or failed to); jobs may queue behind it again. */
@@ -137,6 +137,9 @@ export interface RunJobOptions {
   messages: WireMessage[];
   /** Shown in the status line while it runs. */
   label: string;
+  /** Started by the person and followed on screen (catch-up): a story reply waits for it
+   * instead of stopping it, even for a background job. */
+  watched?: boolean;
   maxTokens?: number;
   temperature?: number;
   signal?: AbortSignal;
@@ -194,7 +197,7 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
       if (abort.signal.aborted) throw new DOMException('Stopped before it started', 'AbortError');
       const m = jobModel(o.job, o.chat, { key: o.modelKey });
       if (!m) throw new Error('Pick a model first (Settings, then Models).');
-      running = { job: o.job, abort };
+      running = { job: o.job, abort, watched: o.watched };
       return await stream(m);
     } finally {
       running = undefined;
@@ -277,7 +280,7 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
           o.onProgress?.({ phase: 'busy', reasoning: reasoning.length });
           await new Promise((r) => setTimeout(r, RETRY_WAITS[attempt++]));
           await waitForStoryReply();
-          running = { job: o.job, abort };
+          running = { job: o.job, abort, watched: o.watched };
         } finally {
           abort.signal.removeEventListener('abort', cut);
         }

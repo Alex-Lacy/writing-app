@@ -17,6 +17,8 @@ import './features/outline';
 import './features/summary';
 import './features/filter/filter';
 import { TopBar } from './components/TopBar';
+import { restoreExtract } from './features/extract';
+import { restorePrep } from './features/importStory';
 import { init, ui, useStore } from './store/store';
 
 export default function App() {
@@ -33,6 +35,12 @@ export default function App() {
   const theme = useStore((s) => s.settings.theme);
 
   useEffect(() => { void init(); }, []);
+  // Work cut short by closing the app: Codex extraction results, and a catch-up to continue.
+  useEffect(() => {
+    if (!ready) return;
+    void restoreExtract();
+    void restorePrep().then((open) => open && ui.openImport(true));
+  }, [ready]);
   const settings = useStore((s) => s.settings);
   useEffect(() => {
     const apply = () => {

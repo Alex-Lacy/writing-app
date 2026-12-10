@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { countWords } from '../context/length';
 import { estimateTokens } from '../context/tokens';
-import { hasCodex, importStory, markedTurns, piecesFor, prepareImported, stopPrepare, usePrep, type StepId } from '../features/importStory';
+import { clearPrep, continuePrepare, hasCodex, importStory, markedTurns, piecesFor, prepareImported, stopPrepare, unfinished, usePrep, type StepId } from '../features/importStory';
 import { chunkText, readSource } from '../features/extract';
 import { contextLimitFor, currentChat, selectChat, ui, useStore } from '../store/store';
 import { ExtractResults } from './panel/ExtractResults';
@@ -82,7 +82,7 @@ export function ImportStoryModal() {
         <div className="modal-body">
           {prep.steps.length > 0 && prepChat && !src ? (
             <>
-              <p className="small"><b>{prepChat.title}</b> is in. {prep.running ? 'Catching the app up on it; you can close this and keep reading meanwhile.' : 'Done catching up.'}</p>
+              <p className="small"><b>{prepChat.title}</b> is in. {prep.running ? 'Catching the app up on it; you can close this and keep reading meanwhile.' : unfinished(prep.steps).length ? 'Catching up stopped before the end.' : 'Done catching up.'}</p>
               <ul className="import-steps">
                 {prep.steps.map((s) => (
                   <li key={s.id} className={`step-${s.state}`}>
@@ -94,8 +94,9 @@ export function ImportStoryModal() {
               {prep.steps.some((s) => s.id === 'codex' && s.state !== 'waiting') && <ExtractResults chat={prepChat} />}
               <div className="row">
                 {prep.running && <button onClick={stopPrepare}>Stop</button>}
-                {!prep.running && <button className="primary" onClick={() => { ui.openPanel('suggestions'); close(); }}>Open Suggestions</button>}
-                {!prep.running && <button className="ghost" onClick={() => usePrep.setState({ steps: [], chatId: undefined })}>Import another</button>}
+                {!prep.running && unfinished(prep.steps).length > 0 && <button className="primary" onClick={() => void continuePrepare()}>Continue catching up</button>}
+                {!prep.running && <button className={unfinished(prep.steps).length ? '' : 'primary'} onClick={() => { ui.openPanel('suggestions'); close(); }}>Open Suggestions</button>}
+                {!prep.running && <button className="ghost" onClick={clearPrep}>Import another</button>}
               </div>
               {!prep.running && (
                 <div className="card">
