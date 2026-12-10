@@ -250,7 +250,10 @@ async function reply(chatId: string, helperId: string, notes?: string) {
   }
   const { say, changes } = splitReply(helper.research ? splitLookups(text).say : text);
   const fresh = useStore.getState().chats.find((c) => c.id === chatId) ?? chat;
-  const cards = await addSuggestions(chatId, toSuggestions(fresh, changes, 'helper'));
+  const skipped: string[] = [];
+  const cards = await addSuggestions(chatId, toSuggestions(fresh, changes, 'helper', { limit: 40, skipped }));
+  // Say what was left out, so nothing the Helper proposed disappears without a word.
+  const note = skipped.length ? `\n\n*Not made into cards: ${skipped.join('; ')}.*` : '';
   const t = await threadFor(chatId, helperId);
   // Hit the length limit: with nothing said it ran out while thinking, else partway through writing.
   const cut = finish === 'length' ? (say || cards.length ? 'writing' : 'thinking') : undefined;
@@ -258,7 +261,7 @@ async function reply(chatId: string, helperId: string, notes?: string) {
     ...t,
     messages: [...t.messages, {
       role: 'assistant',
-      content: say || (cards.length ? 'Here are my suggestions.' : cut || reasoning.trim() ? '' : '…'),
+      content: (say || (cards.length ? 'Here are my suggestions.' : cut || reasoning.trim() ? '' : '…')) + note,
       suggestionIds: cards.map((c) => c.id),
       ...(reasoning.trim() ? { reasoning } : {}),
       ...(cut ? { cut } : {}),

@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '../store/store';
+import { usePrep } from '../features/importStory';
+import { useExtract } from '../features/extract';
 
 // Tells you when a newer version has been put online, so the installed app (which phones keep
 // running in the background for days) can pick it up with one tap instead of closing it twice.
@@ -36,7 +38,11 @@ export function UpdateBanner() {
   const [reloading, setReloading] = useState(false);
   const [hidden, setHidden] = useState<string>();
   // A reply or side job still running would be cut off by a reload, so wait for it to finish.
-  const busy = useStore((s) => !!s.streamingId || s.jobs.length > 0 || !!s.waiting);
+  // Catch-up and Codex extraction run several jobs in a row: busy between them too.
+  const preparing = usePrep((s) => s.running);
+  const extracting = useExtract((s) => !!s.run?.running);
+  const working = useStore((s) => !!s.streamingId || s.jobs.length > 0 || !!s.waiting);
+  const busy = working || preparing || extracting;
 
   useEffect(() => {
     if (!enabled) return;

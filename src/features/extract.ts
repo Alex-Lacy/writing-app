@@ -5,6 +5,7 @@ import { runJob, parseJson, type JobProgress } from '../ai/jobs';
 import { newEntry, ownBook, upsertEntry } from '../store/codexStore';
 import { create } from 'zustand';
 import { useStore } from '../store/store';
+import { repo } from '../db/db';
 import { unzip } from '../lib/zip';
 import type { Chat, CodexEntry } from '../types';
 import { sameName } from './lorebook';
@@ -124,11 +125,14 @@ export interface ExtractProgress {
   phase?: JobProgress['phase'];
 }
 
-/** Reads the text part by part with the Helper model. Calls onFound after each part with everything so far. */
-export async function extractEntries(chatId: string, text: string, onFound: (f: Found[], p: ExtractProgress) => void, signal?: AbortSignal) {
-  const parts = chunkText(text);
-  let found: Found[] = [];
-  for (let i = 0; i < parts.length; i++) {
+/**
+ * Reads the text part by part with the Helper model. Calls onFound after each part with everything
+ * so far. `from` carries on an earlier run: its parts, the next one to read and what it found.
+ */
+export async function extractEntries(chatId: string, text: string, onFound: (f: Found[], p: ExtractProgress) => void, signal?: AbortSignal, from?: { parts: string[]; next: number; found: Found[] }) {
+  const parts = from?.parts ?? chunkText(text);
+  let found: Found[] = from?.found ?? [];
+  for (let i = from?.next ?? 0; i < parts.length; i++) {
     if (signal?.aborted) break;
     const chat = useStore.getState().chats.find((c) => c.id === chatId);
     if (!chat) break;
@@ -151,6 +155,7 @@ export async function extractEntries(chatId: string, text: string, onFound: (f: 
     });
     found = foldFound(found, parseJson<Found['entry'][]>(res.text) ?? [], known);
     tell();
+    await remember({ parts, next: i + 1 });
   }
   return found;
 }
@@ -178,29 +183,73 @@ export interface ExtractRun {
   /** Ids of found entries already added. */
   added: string[];
   note?: string;
+  /** Parts not read yet (stopped, or the app closed partway): Resume reads them. */
+  left?: number;
 }
 
 export const useExtract = create<{ run?: ExtractRun }>()(() => ({}));
 let stopper: AbortController | undefined;
 const patch = (p: Partial<ExtractRun>) => useExtract.setState((s) => (s.run ? { run: { ...s.run, ...p } } : s));
 
-export async function startExtract(chatId: string, source: string, text: string) {
+// The run is saved after each part and each Add, so what was found (and where it got to) survives
+// a reload. The text's parts are saved once, at the start.
+const SAVED = 'extractRun';
+const PARTS = 'extractParts';
+interface Saved { run: ExtractRun; next: number }
+let place: { parts: string[]; next: number } | undefined;
+async function remember(at?: { parts: string[]; next: number }) {
+  if (at) place = at;
+  const run = useExtract.getState().run;
+  if (run && place) await repo.kvPut(SAVED, { run, next: place.next } satisfies Saved);
+}
+
+/** At start-up: a run saved before the app closed comes back, stopped, to add from or resume. */
+export async function restoreExtract() {
+  const saved = await repo.kvGet<Saved>(SAVED).catch(() => undefined);
+  const parts = await repo.kvGet<string[]>(PARTS).catch(() => undefined);
+  if (!saved?.run || !parts || useExtract.getState().run) return;
+  place = { parts, next: saved.next };
+  const left = parts.length - saved.next;
+  useExtract.setState({ run: { ...saved.run, running: false, left: left || undefined, note: left ? `Stopped after part ${saved.next} of ${parts.length} when the app closed. What was found is below.` : saved.run.note } });
+}
+
+async function go(chatId: string, text: string, from?: { parts: string[]; next: number; found: Found[] }) {
   stopper?.abort();
   const mine = (stopper = new AbortController());
-  useExtract.setState({ run: { chatId, source, found: [], running: true, startedAt: Date.now(), added: [] } });
   try {
-    const found = await extractEntries(chatId, text, (f, p) => stopper === mine && patch({ found: f, progress: p }), mine.signal);
-    if (stopper === mine) patch({ found, running: false, note: found.length ? undefined : 'Nothing worth a Codex entry was found.' });
+    const found = await extractEntries(chatId, text, (f, p) => stopper === mine && patch({ found: f, progress: p }), mine.signal, from);
+    if (stopper === mine) patch({ found, running: false, left: undefined, note: found.length ? undefined : 'Nothing worth a Codex entry was found.' });
   } catch (e) {
-    if (stopper === mine) patch({ running: false, note: (e as Error).name === 'AbortError' ? 'Stopped. What was found so far is below.' : (e as Error).message });
+    if (stopper !== mine) return;
+    const left = place ? place.parts.length - place.next : 0;
+    patch({ running: false, left: left || undefined, note: (e as Error).name === 'AbortError' ? 'Stopped. What was found so far is below.' : (e as Error).message });
   }
+  if (stopper === mine) await remember();
+}
+
+export async function startExtract(chatId: string, source: string, text: string) {
+  place = { parts: chunkText(text), next: 0 };
+  useExtract.setState({ run: { chatId, source, found: [], running: true, startedAt: Date.now(), added: [] } });
+  await repo.kvPut(PARTS, place.parts);
+  await go(chatId, text, { ...place, found: [] });
+}
+
+/** Reads the parts a stopped or interrupted run didn't get to. */
+export async function resumeExtract() {
+  const run = useExtract.getState().run;
+  if (!run || run.running || !place || place.next >= place.parts.length) return;
+  patch({ running: true, left: undefined, note: undefined, startedAt: Date.now() });
+  await go(run.chatId, '', { ...place, found: run.found });
 }
 
 export const stopExtract = () => stopper?.abort();
 export function closeExtract() {
   stopper?.abort();
   stopper = undefined;
+  place = undefined;
   useExtract.setState({ run: undefined });
+  void repo.kvPut(SAVED, undefined);
+  void repo.kvPut(PARTS, undefined);
 }
 
 export async function addExtracted(ids: string[]) {
@@ -211,4 +260,5 @@ export async function addExtracted(ids: string[]) {
     await addFound(useStore.getState().chats.find((c) => c.id === chat.id) ?? chat, f);
     patch({ added: [...(useExtract.getState().run?.added ?? []), f.entry.id] });
   }
+  await remember();
 }

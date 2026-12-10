@@ -1,0 +1,43 @@
+// Catch-up cut short by a reload: the import window comes back with what was done, the Codex
+// entries found so far are still listed, and Continue reads only the rest.
+import { chromium } from 'playwright-core';
+import { writeFileSync } from 'node:fs';
+const file = '/tmp/Resume_Weekend.txt';
+const para = 'SLOWEXTRACT Mara walked along the sand while the others set up the umbrellas, and the gulls argued over a bag of chips. ';
+const scenes = Array.from({ length: 12 }, (_, i) => `Chapter ${i + 1}\n\n${Array.from({ length: 6 }, () => para.repeat(20)).join('\n\n')}`);
+writeFileSync(file, scenes.join('\n\n* * *\n\n'));
+const b = await chromium.launch({ executablePath: process.env.CHROME });
+const p = await b.newPage({ viewport: { width: 1280, height: 900 } });
+const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+await p.goto('http://127.0.0.1:5173');
+await p.waitForSelector('.modal');
+const card = p.locator('.card').first();
+await card.locator('.provider-more summary').click();
+await card.getByLabel('Address (base URL)').fill('http://localhost:8787/v1');
+await card.getByLabel('Name', { exact: true }).fill('Mock');
+await card.locator('input[type=password]').fill('test-key');
+await card.getByText('Test connection').click();
+await p.waitForSelector('text=Connected, 2 models');
+await card.getByText('Pick models').click();
+await p.getByText('Fetch model list').click();
+await p.locator('.remote-row button').nth(0).click();
+await p.locator('.modal-head .icon').click();
+await p.getByRole('button', { name: '⇪ Import story' }).click();
+await p.locator('.import-modal input[type=file]').setInputFiles(file);
+await p.waitForSelector('.import-modal .grid2');
+await p.locator('.import-modal .switch', { hasText: 'Find Codex entries' }).locator('input').check();
+await p.locator('.import-modal button.primary').click();
+// Reload while the Codex pass is partway through.
+await p.waitForSelector('.extract .muted.small:has-text("Reading part 3")', { timeout: 120000 });
+console.log('before reload:', (await p.locator('.import-steps li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')));
+await p.reload();
+await p.waitForSelector('.import-modal button:has-text("Continue catching up")', { timeout: 20000 });
+console.log('after reload:', (await p.locator('.import-steps li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')));
+console.log('extract note:', await p.locator('.extract p.muted.small').first().innerText());
+await p.locator('.import-modal button:has-text("Continue catching up")').click();
+await p.waitForSelector('.import-modal button:has-text("Open Suggestions")', { timeout: 180000 });
+await p.waitForFunction(() => !document.querySelector('.import-modal .spinner'), null, { timeout: 180000 });
+console.log('after continue:', (await p.locator('.import-steps li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')));
+console.log('extract:', (await p.locator('.extract p.small').first().innerText()).replace(/\s+/g, ' '));
+console.log('errors:', errs);
+await b.close();

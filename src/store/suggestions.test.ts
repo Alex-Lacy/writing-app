@@ -90,6 +90,29 @@ describe('suggestions', () => {
     await undo(x.id);
     expect(chat().summary?.map((p) => p.text)).toEqual(['Emilia had silver hair.', 'They reached the beach.']);
   });
+  it('refuses a summary edit whose part was merged or edited since, instead of covering the story twice', async () => {
+    await updateChat({ summary: [{ id: 'p1', messageIds: ['m1'], text: 'Emilia had silver hair.', createdAt: 0 }, { id: 'p2', messageIds: ['m2'], text: 'They reached the beach.', createdAt: 0 }] });
+    const [x, y] = await addSuggestions(chat().id, toSuggestions(chat(), [{ type: 'summary-edit', part: 1, text: 'Emilia had pink hair.' }, { type: 'summary-edit', part: 2, text: 'They reached the cliffs.' }], 'helper'));
+    // Merged away meanwhile.
+    await updateChat({ summary: [{ id: 'M', messageIds: ['m1'], text: 'Merged.', merged: true, createdAt: 0 }, chat().summary![1]] });
+    await accept(x.id);
+    expect(useStore.getState().suggestions.find((s) => s.id === x.id)!.failed).toMatch(/merged or removed/);
+    // Edited by hand meanwhile.
+    await updateChat({ summary: [chat().summary![0], { ...chat().summary![1], text: 'They reached the beach at night.' }] });
+    await accept(y.id);
+    expect(useStore.getState().suggestions.find((s) => s.id === y.id)!.failed).toMatch(/edited since/);
+    expect(chat().summary!.map((p) => p.text)).toEqual(['Merged.', 'They reached the beach at night.']);
+  });
+  it('says which Helper proposals it could not turn into cards, and takes more than eight', () => {
+    const skipped: string[] = [];
+    const many = Array.from({ length: 12 }, (_, i) => ({ type: 'codex-add', name: `N${i}`, text: 't' }));
+    const cards = toSuggestions(chat(), [{ type: 'codex-edit', entry: 'Nobody', text: 'x' }, { type: 'style-on', style: 'Missing' }, ...many] as never, 'helper', { limit: 40, skipped });
+    expect(cards).toHaveLength(12);
+    expect(skipped.join(' | ')).toMatch(/"Nobody", which isn't in the Codex \| .*"Missing"/);
+    const few: string[] = [];
+    expect(toSuggestions(chat(), many as never, 'updates', { skipped: few })).toHaveLength(8);
+    expect(few[0]).toMatch(/4 more suggestions/);
+  });
   it('creates the story Codex on the first accepted entry, and undo removes the entry', async () => {
     const e = entry({ id: 'e1', name: 'Rell', keys: ['Rell'], text: 'old' });
     const [x] = await addSuggestions(chat().id, [{ source: 'updates', target: { kind: 'codex-add', bookId: OWN_BOOK, entry: e }, before: '', after: 'Harbour captain' }]);
@@ -190,6 +213,14 @@ describe('passage cards', () => {
     expect(text()).toBe("its fine. She said it's late. its");
     await undo(b.id);
     expect(text()).toBe('its fine. She said its late. its');
+  });
+
+  it('marks a summary part covering the message as out of date', async () => {
+    put('She has silver hair.');
+    await updateChat({ summary: [{ id: 'p1', messageIds: ['m1'], text: 'Silver hair.', createdAt: 0 }] });
+    const [a] = await addSuggestions(chat().id, [card(8, 'silver', 'pink')]);
+    await accept(a.id);
+    expect(chat().summary![0].stale).toBe(true);
   });
 
   it('says why when the text is gone', async () => {

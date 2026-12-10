@@ -123,6 +123,8 @@ http.createServer(async (req, res) => {
   }
   if (sys.includes('You build Codex entries')) {
     const part = String(last.content);
+    // SLOWEXTRACT in the text: each part takes a second, so a run can be cut short partway.
+    if (part.includes('SLOWEXTRACT')) await new Promise((r) => setTimeout(r, 1000));
     const known = { Mara: ['character', 'A detective with a scar.'], Rell: ['character', 'A smuggler who owes Mara money.'], Harrowgate: ['place', 'A rain-soaked port city.'] };
     return reply(JSON.stringify(Object.entries(known).filter(([n]) => part.split('# Part')[1]?.includes(n)).map(([name, [category, text]]) => ({ name, category, keys: [name], text }))));
   }

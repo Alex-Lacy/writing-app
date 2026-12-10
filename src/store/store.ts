@@ -864,6 +864,7 @@ export async function swipe(id: string, dir: -1 | 1) {
     return;
   }
   await putMessage({ ...m, activeSwipe: nextIdx });
+  await markSummaryStale(m.chatId, id);
 }
 
 export async function deleteSwipe(id: string) {
@@ -872,6 +873,7 @@ export async function deleteSwipe(id: string) {
   if (m.swipes.length <= 1) return deleteMessage(id);
   const swipes = m.swipes.filter((_, i) => i !== m.activeSwipe);
   await putMessage({ ...m, swipes, activeSwipe: Math.min(m.activeSwipe, swipes.length - 1) });
+  await markSummaryStale(m.chatId, id);
 }
 
 /** Leaves these Cliché Filter hits in this version of the message unmarked. */
@@ -885,9 +887,14 @@ export async function editMessage(id: string, content: string) {
   const m = get().messages.find((x) => x.id === id);
   if (!m) return;
   await putMessage({ ...m, swipes: m.swipes.map((s, i) => (i === m.activeSwipe ? { ...s, content, error: undefined } : s)) });
-  // A summary part covering this message is now out of date.
-  const chat = currentChat();
-  if (chat?.summary?.some((p) => p.messageIds.includes(id))) await updateChat({ summary: chat.summary.map((p) => (p.messageIds.includes(id) ? { ...p, stale: true } : p)) });
+  await markSummaryStale(m.chatId, id);
+}
+
+/** A message's shown text changed: a summary part covering it is now out of date. */
+export async function markSummaryStale(chatId: string, messageId: string) {
+  const chat = get().chats.find((c) => c.id === chatId);
+  if (chat?.summary?.some((p) => p.messageIds.includes(messageId) && !p.stale))
+    await updateChat({ summary: chat.summary.map((p) => (p.messageIds.includes(messageId) ? { ...p, stale: true } : p)) }, chatId);
 }
 
 export async function deleteMessage(id: string) {

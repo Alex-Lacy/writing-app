@@ -52,7 +52,7 @@ export function needsSummary(chat: Chat, msgs: Message[]): boolean {
   return ctx.droppedIds.length > 0 || ctx.tokens.total > ctx.tokens.budget * SUMMARY_TRIGGER;
 }
 
-export async function writePart(chat: Chat, stretch: Message[], signal?: AbortSignal): Promise<SummaryPart> {
+export async function writePart(chat: Chat, stretch: Message[], signal?: AbortSignal, watched?: boolean): Promise<SummaryPart> {
   const words = countWords(stretch.map(msgText).join(' '));
   const target = Math.min(350, Math.max(120, Math.round(words / 12)));
   const res = await runJob({
@@ -61,6 +61,7 @@ export async function writePart(chat: Chat, stretch: Message[], signal?: AbortSi
     label: 'Summarising older story',
     temperature: 0.3,
     signal,
+    watched,
     messages: [],
     fit: notesFit({
       head: SYSTEM, chat, codex: 'names', parts: SUMMARY_PARTS, reply: 900, replyFloor: 600,
@@ -77,8 +78,9 @@ export async function summariseNext(chatId: string, opts: { force?: boolean } = 
   if (!chat) return 'No story.';
   // Saved cards, not just the open chat's: the person may have switched chats meanwhile.
   const cards = await repo.byChat('suggestions', chatId);
-  // One summary card waiting for review is enough.
-  if (cards.some((x) => x.status === 'pending' && x.target.kind === 'summary')) return 'A summary is waiting for your review in Suggestions.';
+  // One new summary part waiting for review is enough. (A card editing an existing part, such as
+  // a Canon update, doesn't hold back summaries of newer story.)
+  if (cards.some((x) => x.status === 'pending' && x.target.kind === 'summary' && !x.target.replaces?.length)) return 'A summary is waiting for your review in Suggestions.';
   const msgs = await messagesOf(chatId);
   if (!opts.force && !needsSummary(chat, msgs)) return 'Not needed yet.';
   const stretch = nextStretch(msgs);
@@ -99,7 +101,7 @@ export async function summariseNext(chatId: string, opts: { force?: boolean } = 
 }
 
 /** Merges the oldest parts into one "Earlier story" recap when the parts use too much room. */
-export async function mergeIfFull(chatId: string) {
+export async function mergeIfFull(chatId: string, watched?: boolean) {
   const chat = useStore.getState().chats.find((c) => c.id === chatId);
   const parts = chat?.summary ?? [];
   if (!chat || parts.length < 3) return;
@@ -110,6 +112,7 @@ export async function mergeIfFull(chatId: string) {
     job: 'summary',
     chat,
     label: 'Merging older summaries',
+    watched,
     maxTokens: 1200,
     temperature: 0.3,
     messages: [

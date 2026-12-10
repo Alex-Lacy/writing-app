@@ -8,7 +8,7 @@ import { parseTags } from '../context/codex';
 import { bookFolders, inFolder, matchFolder, normFolder, removeFolder, withFolder } from '../context/folders';
 import { moveMarker, parseOutline } from '../context/outline';
 import { ownBook, putBook } from './codexStore';
-import { saveSettings, updateChat, useStore } from './store';
+import { markSummaryStale, saveSettings, updateChat, useStore } from './store';
 
 const get = useStore.getState;
 const set = useStore.setState;
@@ -151,6 +151,13 @@ async function acceptNow(id: string, edited?: string) {
       const prev = chat.summary ?? [];
       const part: SummaryPart = { ...t.part, text: after };
       const replaced = new Set(t.replaces ?? []);
+      // The parts this card rewrites must still be there and unchanged: a merge or an edit since
+      // would otherwise leave the story covered twice, or lose that edit.
+      const old = prev.filter((p) => replaced.has(p.id));
+      if (old.length !== replaced.size) return fail(x, 'that summary part was merged or removed since this was suggested.');
+      const flat = (text: string) => text.replace(/\s+/g, ' ').trim();
+      if (old.length && flat(old.map((p) => p.text).join(' ')) !== flat(x.before)) return fail(x, 'that summary part was edited since this was suggested.');
+      if (!replaced.size && prev.some((p) => p.messageIds.some((id) => t.part.messageIds.includes(id)))) return fail(x, 'those messages are already summarised.');
       const at = prev.findIndex((p) => replaced.has(p.id));
       const kept = prev.filter((p) => !replaced.has(p.id));
       const summary = at >= 0 ? [...kept.slice(0, at), part, ...kept.slice(at)] : [...kept, part];
@@ -362,6 +369,7 @@ export function nearest(text: string, needle: string, pos: number): number {
 
 async function putPassage(m: Message, swipe: number, from: number, len: number, text: string) {
   await putMessageAnywhere({ ...m, swipes: m.swipes.map((s, i) => (i === swipe ? { ...s, content: s.content.slice(0, from) + text + s.content.slice(from + len) } : s)) });
+  if (swipe === m.activeSwipe) await markSummaryStale(m.chatId, m.id);
 }
 
 /** Moves the offsets of other cards for the same message text after an edit at `at`. */

@@ -12,6 +12,7 @@ Set `CHROME` to your Chrome or Chromium binary if it isn't `/usr/bin/google-chro
 - `attach.mjs`: image and text-file attachments
 - `thinkout.mjs`: a Helper that runs out of room while thinking keeps its thinking and can answer from it; Stop keeps it too
 - `sync-audit.mjs`: a synced story keeps a model on the other device; Undo then sync keeps the newer work; "Sync now" through the relay with 3,000, 40,000 and 90,000-word stories
+- `catchup-resume.mjs`: a catch-up cut short by a reload comes back with what was done, keeps the Codex entries found so far, and Continue reads only the rest
 - `knockstale.mjs`: "Sync now" still works when an earlier sync request is left waiting at the relay
 - `mobile.mjs`: phone layout screenshots
 - `background.mjs`: a reply whose connection is cut or left hanging (phone switching apps) picks up where it stopped; folding the message box on phones

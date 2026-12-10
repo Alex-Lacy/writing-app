@@ -10,7 +10,7 @@ import { uid } from '../lib/id';
 import { currentChat, newChat, updateChat, useStore } from '../store/store';
 import { accept, addSuggestions } from '../store/suggestions';
 import type { Chat, Message } from '../types';
-import { startExtract, stopExtract, storyEntries, useExtract } from './extract';
+import { resumeExtract, startExtract, stopExtract, storyEntries, useExtract } from './extract';
 import { notesFit } from './helperContext';
 import { transcript } from './storyText';
 import { mergeIfFull, needsSummary, nextStretch, writePart } from './summary';
@@ -116,24 +116,64 @@ export async function importStory(pieces: Piece[], o: { title: string; source: s
 
 export type StepId = 'summary' | 'setup' | 'codex';
 export interface Step { id: StepId; label: string; state: 'waiting' | 'running' | 'done' | 'error' | 'stopped'; note?: string }
-interface PrepState { chatId?: string; steps: Step[]; running: boolean; stopper?: AbortController }
+interface PrepState { chatId?: string; source?: string; steps: Step[]; running: boolean; stopper?: AbortController }
 export const usePrep = create<PrepState>(() => ({ steps: [], running: false }));
+
+// Saved as it goes, so a catch-up cut short by closing the app can be continued.
+const SAVED = 'catchUp';
+type Saved = Pick<PrepState, 'chatId' | 'source' | 'steps'>;
+const remember = () => {
+  const { chatId, source, steps } = usePrep.getState();
+  void repo.kvPut(SAVED, steps.length && steps.some((x) => x.state !== 'done') ? ({ chatId, source, steps } satisfies Saved) : undefined);
+};
+/** Steps not finished yet (stopped, failed, interrupted or not started). */
+export const unfinished = (steps: Step[]) => steps.filter((x) => x.state !== 'done').map((x) => x.id);
+
+/** At start-up: a catch-up the app closed in the middle of comes back, ready to continue. True if so. */
+export async function restorePrep(): Promise<boolean> {
+  const saved = await repo.kvGet<Saved>(SAVED).catch(() => undefined);
+  if (!saved?.chatId || usePrep.getState().steps.length || !chatOf(saved.chatId)) return false;
+  const steps = saved.steps.map((x) => (x.state === 'running' ? { ...x, state: 'stopped' as const, note: 'Cut short when the app closed. What was done is kept.' } : x));
+  usePrep.setState({ chatId: saved.chatId, source: saved.source, steps, running: false });
+  return unfinished(steps).length > 0;
+}
+
+/** Puts the catch-up list away (Import another). */
+export function clearPrep() {
+  usePrep.setState({ steps: [], chatId: undefined, source: undefined });
+  void repo.kvPut(SAVED, undefined);
+}
+
+/** Runs the steps that didn't finish, on the story as it is now. */
+export async function continuePrepare() {
+  const { chatId, source, steps } = usePrep.getState();
+  const left = unfinished(steps);
+  if (!chatId || !left.length) return;
+  const text = transcript(await messagesOf(chatId));
+  await prepareImported(chatId, left, text, source ?? 'Imported story', steps);
+}
 
 const LABEL: Record<StepId, string> = {
   summary: 'Summarise the older parts',
   setup: 'Suggest Background, tags and title',
   codex: 'Find Codex entries',
 };
-const setStep = (id: StepId, p: Partial<Step>) => usePrep.setState((s) => ({ steps: s.steps.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
+const setStep = (id: StepId, p: Partial<Step>) => {
+  usePrep.setState((s) => ({ steps: s.steps.map((x) => (x.id === id ? { ...x, ...p } : x)) }));
+  remember();
+};
 const chatOf = (id: string) => useStore.getState().chats.find((c) => c.id === id);
 const messagesOf = async (id: string) => (useStore.getState().currentChatId === id ? useStore.getState().messages : repo.messages(id));
 const aborted = (e: unknown) => (e as Error)?.name === 'AbortError';
 
 /** Runs the chosen catch-up steps in order. `text` is the whole story, for the Codex pass. */
-export async function prepareImported(chatId: string, steps: StepId[], text: string, source: string) {
+export async function prepareImported(chatId: string, steps: StepId[], text: string, source: string, earlier: Step[] = []) {
   if (usePrep.getState().running) return;
   const stopper = new AbortController();
-  usePrep.setState({ chatId, running: true, stopper, steps: steps.map((id) => ({ id, label: LABEL[id], state: 'waiting' })) });
+  // Continuing: steps already done stay listed as done.
+  const listed = earlier.length ? earlier.map((x) => (steps.includes(x.id) ? { ...x, state: 'waiting' as const, note: undefined } : x)) : steps.map((id) => ({ id, label: LABEL[id], state: 'waiting' as const }));
+  usePrep.setState({ chatId, source, running: true, stopper, steps: listed });
+  remember();
   try {
     for (const id of steps) {
       if (stopper.signal.aborted) {
@@ -172,12 +212,12 @@ export async function catchUpSummary(chatId: string, signal?: AbortSignal): Prom
     if (!stretch.length) break;
     const done = msgs.findIndex((m) => m.id === stretch.at(-1)!.id) + 1;
     setStep('summary', { note: `Part ${parts + 1}: messages up to ${done} of ${all}…` });
-    const part = await writePart(chat, stretch, signal);
+    const part = await writePart(chat, stretch, signal, true);
     if (!part.text) throw new Error('The model returned an empty summary.');
     const n = countWords(transcript(stretch));
     const [card] = await addSuggestions(chatId, [{ source: 'summary', target: { kind: 'summary', part }, before: '', after: part.text, reason: `Imported story: covers ${stretch.length} messages (about ${n.toLocaleString()} words).` }]);
     await accept(card.id);
-    await mergeIfFull(chatId);
+    await mergeIfFull(chatId, true);
     parts++;
     words += n;
   }
@@ -231,7 +271,10 @@ export async function suggestSetup(chatId: string, signal?: AbortSignal): Promis
 
 /** The Codex pass: the existing extractor, part by part; results are listed to add one by one. */
 async function findCodex(chatId: string, text: string, source: string): Promise<string> {
-  await startExtract(chatId, source, text);
+  // A run for this story that stopped partway carries on from where it got to.
+  const was = useExtract.getState().run;
+  if (was && was.chatId === chatId && !was.running && was.left) await resumeExtract();
+  else await startExtract(chatId, source, text);
   const run = useExtract.getState().run;
   if (run?.note && !run.found.length) return run.note;
   return `${run?.found.length ?? 0} entries found (new ones, and new facts for entries you have). Add the ones you want below.`;

@@ -6,7 +6,7 @@ import { runJob } from '../ai/jobs';
 import { triggeredEntries } from '../context/codex';
 import { countWords } from '../context/length';
 import { repo } from '../db/db';
-import { codexBooksFor, contextLimitFor, useStore } from '../store/store';
+import { codexBooksFor, contextLimitFor, markSummaryStale, useStore } from '../store/store';
 import { addSuggestions } from '../store/suggestions';
 import { activeSwipe, type Chat, type Message, type Suggestion } from '../types';
 import { setupText } from './storyText';
@@ -133,6 +133,7 @@ export async function rewriteMessage(chatId: string, messageId: string, feedback
       ],
     });
     await write((m) => setText(m, res.text), true);
+    await markSummaryStale(chatId, messageId);
   } catch (e) {
     // Leave the original showing if the rewrite failed or was stopped.
     await write((m) => ({ ...m, swipes: m.swipes.filter((_, i) => i !== slot), activeSwipe: Math.min(m0.activeSwipe, m.swipes.length - 2) }), true);
