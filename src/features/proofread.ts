@@ -353,6 +353,18 @@ export const stopStoryProofread = () => proofAbort?.abort();
  * Proofreads every message (or only the AI's), a message or ~1,200 words at a time, as cards.
  * Messages checked before and unchanged since are skipped, so a stopped run picks up where it was.
  */
+/**
+ * Where a part of a message (cut when the run started) sits in its text now: the same words near
+ * where they were, else the nth part of the text as it is now. Exported for tests.
+ */
+export function placeChunk(now: string, piece: string, was: number, n: number): { from: number; to: number } {
+  const near = now.indexOf(piece, Math.max(0, was - 2000));
+  const at = near >= 0 ? near : now.indexOf(piece);
+  if (at >= 0) return { from: at, to: at + piece.length };
+  const parts = proofChunks(now);
+  return parts[Math.min(n, parts.length - 1)] ?? { from: 0, to: now.length };
+}
+
 export async function proofreadStory(chatId: string, include: 'story' | 'all', fromStart = false) {
   const s = useStore.getState();
   const chat = s.chats.find((c) => c.id === chatId);
@@ -374,13 +386,17 @@ export async function proofreadStory(chatId: string, include: 'story' | 'all', f
     for (const m of todo) {
       const text = activeSwipe(m).content;
       const parts = proofChunks(text);
-      for (const [i, r] of parts.entries()) {
+      const pieces = parts.map((r) => text.slice(r.from, r.to));
+      for (const [i, r0] of parts.entries()) {
         if (proofAbort.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+        // A fix accepted meanwhile moves the text after it: find this part where it is now.
+        const now = activeSwipe((await messagesOf(chatId)).find((x) => x.id === m.id) ?? m).content;
+        const r = placeChunk(now, pieces[i], r0.from, i);
         const step = `message ${done + 1} of ${total}${parts.length > 1 ? `, part ${i + 1} of ${parts.length}` : ''}`;
         cards += await proofread(chatId, m.id, r, { thorough: true, signal: proofAbort.signal, label: `Proofreading the story (${step})`, step });
         show({ cards });
       }
-      checked[m.id] = textHash(text);
+      checked[m.id] = textHash(activeSwipe((await messagesOf(chatId)).find((x) => x.id === m.id) ?? m).content);
       done++;
       show({ done });
       // Saved as it goes, so closing the app or stopping keeps the progress.

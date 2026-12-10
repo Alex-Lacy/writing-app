@@ -53,18 +53,35 @@ const AWAY_MS = 4000;
 /** Back in front with no new text for this long: the connection is dead, so start again. */
 const STALL_MS = 15000;
 
+/** With the app in front, a reply that hasn't started in this long, or goes silent this long, is treated as cut off. */
+export const FIRST_BYTE_MS = 6 * 60_000;
+export const SILENT_MS = 2 * 60_000;
+
 /**
  * Watches a stream across the app going to the background. Call `bump` whenever text arrives.
  * If the page was away for a while and, once back, nothing arrives within a few seconds, the
- * connection didn't survive (iOS often leaves it hanging): `onStall` is called once.
+ * connection didn't survive (iOS often leaves it hanging): `onStall` is called once. In front, a
+ * stream that doesn't start or goes silent for long counts as cut off the same way.
  */
-export function watchBackground(onStall: () => void): { bump: () => void; stop: () => void; wasHidden: () => boolean } {
+export function watchBackground(onStall: () => void, o: { firstByteMs?: number; silentMs?: number } = {}): { bump: () => void; stop: () => void; wasHidden: () => boolean } {
   if (typeof document === 'undefined') return { bump: () => {}, stop: () => {}, wasHidden: () => false };
   let hiddenAt = document.visibilityState === 'hidden' ? Date.now() : 0;
   let everHidden = !!hiddenAt;
   let lastByte = Date.now();
+  let started = false;
+  let shownAt = Date.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let done = false;
+  // In front too: a connection can stall without closing (a proxy, a sleeping laptop's Wi-Fi).
+  const firstByteMs = o.firstByteMs ?? FIRST_BYTE_MS;
+  const silentMs = o.silentMs ?? SILENT_MS;
+  const silence = setInterval(() => {
+    if (done || document.visibilityState !== 'visible') return;
+    if (Date.now() - Math.max(lastByte, shownAt) > (started ? silentMs : firstByteMs)) {
+      done = true;
+      onStall();
+    }
+  }, Math.min(10_000, silentMs / 4));
   const onChange = () => {
     if (document.visibilityState === 'hidden') {
       hiddenAt = Date.now();
@@ -74,6 +91,7 @@ export function watchBackground(onStall: () => void): { bump: () => void; stop: 
     }
     const away = hiddenAt ? Date.now() - hiddenAt : 0;
     hiddenAt = 0;
+    shownAt = Date.now();
     if (away < AWAY_MS) return;
     const since = lastByte;
     clearTimeout(timer);
@@ -87,12 +105,13 @@ export function watchBackground(onStall: () => void): { bump: () => void; stop: 
   document.addEventListener('visibilitychange', onChange);
   addEventListener('pageshow', onChange);
   return {
-    bump: () => { lastByte = Date.now(); },
+    bump: () => { lastByte = Date.now(); started = true; },
     /** Whether the app went to the background (or was there) at any point while watching. */
     wasHidden: () => everHidden || document.visibilityState === 'hidden',
     stop: () => {
       done = true;
       clearTimeout(timer);
+      clearInterval(silence);
       document.removeEventListener('visibilitychange', onChange);
       removeEventListener('pageshow', onChange);
     },

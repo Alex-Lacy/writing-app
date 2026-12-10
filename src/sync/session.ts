@@ -54,7 +54,7 @@ async function localManifest(): Promise<{ units: Unit[]; manifest: Manifest }> {
 }
 
 type Wire =
-  | { type: 'hello'; manifest: Manifest }
+  | { type: 'hello'; manifest: Manifest; pairKey?: string }
   | { type: 'get'; ids: string[] }
   | { type: 'units'; units: Unit[] }
   | { type: 'apply'; put: Unit[]; del: { id: string; kind: Unit['kind'] }[]; counts: Counts }
@@ -72,12 +72,27 @@ export interface Review {
   items: (PlanItem & { merged?: Unit })[];
 }
 
-/** Host: swaps lists with the guest and works out the plan. */
-export async function hostReview(link: Link): Promise<Review & { here: Unit[]; there: Map<string, Unit>; remote: Manifest; mine: Manifest }> {
+/**
+ * Pairing by code: each side sends a random half, and both keep the hash of the two as the
+ * secret for syncing again without a code. The code itself is short, fine for the minute it is
+ * used, but too guessable to protect every later sync.
+ */
+const keyHalf = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+async function pairKeyOf(a?: string, b?: string): Promise<string | undefined> {
+  if (!a || !b) return undefined; // the other device is on an older version: keep the code
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode([a, b].sort().join(':')));
+  return [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+/** Host: swaps lists with the guest and works out the plan. `pairing`: connected with a code. */
+export async function hostReview(link: Link, pairing = false): Promise<Review & { here: Unit[]; there: Map<string, Unit>; remote: Manifest; mine: Manifest; pairKey?: string }> {
   const { units, manifest } = await localManifest();
   const helloP = link.next<Extract<Wire, { type: 'hello' }>>(is('hello'));
-  await link.send({ type: 'hello', manifest } satisfies Wire);
-  const remote = (await helloP).manifest;
+  const half = pairing ? keyHalf() : undefined;
+  await link.send({ type: 'hello', manifest, pairKey: half } satisfies Wire);
+  const hello = await helloP;
+  const remote = hello.manifest;
+  const pairKey = await pairKeyOf(half, hello.pairKey);
   const mineBase = (await repo.kvGet<Record<string, string>>(baseKey(remote.deviceId))) ?? {};
   const base = agreedBase(mineBase, remote.bases?.[manifest.deviceId]);
   const items: Review['items'] = plan(manifest, remote, base);
@@ -104,7 +119,7 @@ export async function hostReview(link: Link): Promise<Review & { here: Unit[]; t
     x.step = h === x.here?.hash ? 'give' : 'take';
     x.why = 'new messages on one device only';
   }
-  return { peer: remote.deviceName, items, here: units, there, remote, mine: manifest };
+  return { peer: remote.deviceName, items, here: units, there, remote, mine: manifest, pairKey };
 }
 
 /** A copy of a unit with new ids, so both versions can be kept. */
@@ -136,15 +151,17 @@ export function copyOf(u: Unit, from: string): Unit {
   return s;
 }
 
-async function snapshot(peer: string) {
-  await repo.kvPut('syncSnapshot', { at: Date.now(), peer, data: await repo.exportAll() });
+/** Before a sync changes anything: a copy of just the stories and books it is about to change. */
+async function snapshot(peer: string, ids: string[]) {
+  await repo.kvPut('syncSnapshot', { at: Date.now(), peer, ids, data: await repo.exportSome(ids) });
 }
 
 /** Puts back everything as it was before the last sync on this device. */
 export async function undoLastSync() {
-  const snap = await repo.kvGet<{ at: number; peer?: string; data: BackupData }>('syncSnapshot');
+  const snap = await repo.kvGet<{ at: number; peer?: string; ids?: string[]; data: BackupData }>('syncSnapshot');
   if (!snap) return false;
-  await repo.restoreStories(snap.data);
+  if (snap.ids) await repo.restoreSome(snap.ids, snap.data);
+  else await repo.restoreStories(snap.data); // saved by an older version: a copy of everything
   await repo.kvPut('syncSnapshot', undefined);
   // What was put back no longer matches what the two devices agreed on: forget those, so the
   // next sync doesn't take the older copy here for a change and send it over the newer one.
@@ -258,7 +275,7 @@ export async function hostApply(link: Link, r: Awaited<ReturnType<typeof hostRev
   const moved = await changedSince(r.mine, ids);
   const keep = <T extends { id: string }>(xs: T[]) => xs.filter((x) => !moved.has(x.id));
   const counts: Counts = { took: keep(putHere).length, deleted: keep(delHere).length, gave: keep(putThere).length, removed: keep(delThere).length };
-  await snapshot(r.remote.deviceId);
+  await snapshot(r.remote.deviceId, [...keep(putHere), ...keep(delHere)].map((x) => x.id));
   await writeUnits(keep(putHere), keep(delHere));
   const done = link.next<Extract<Wire, { type: 'applied' }>>(is('applied'), 300_000);
   await link.send({ type: 'apply', put: keep(putThere), del: keep(delThere), counts } satisfies Wire);
@@ -297,13 +314,15 @@ async function finish(link: Link, peer: string) {
   await repo.kvPut(baseKey(peer), base);
 }
 
-/** Guest: answers the host until the sync is done. Resolves with the summary. */
-export async function guestServe(link: Link, onStatus: (s: string) => void, onPeer?: (id: string, name: string) => void): Promise<string> {
+/** Guest: answers the host until the sync is done. Resolves with the summary. `pairing`: connected with a code. */
+export async function guestServe(link: Link, onStatus: (s: string) => void, onPeer?: (id: string, name: string, pairKey?: string) => void, pairing = false): Promise<string> {
   const { units, manifest } = await localManifest();
   const hello = link.next<Extract<Wire, { type: 'hello' }>>(is('hello'));
-  await link.send({ type: 'hello', manifest } satisfies Wire);
-  const host = (await hello).manifest;
-  onPeer?.(host.deviceId, host.deviceName);
+  const half = pairing ? keyHalf() : undefined;
+  await link.send({ type: 'hello', manifest, pairKey: half } satisfies Wire);
+  const got = await hello;
+  const host = got.manifest;
+  onPeer?.(host.deviceId, host.deviceName, await pairKeyOf(half, got.pairKey));
   onStatus(`Connected to ${host.deviceName}. Review and apply the sync there.`);
   return new Promise((res, rej) => {
     link.onClose = (failed) => rej(failed ?? new Error('The other device closed the connection.'));
@@ -318,7 +337,7 @@ export async function guestServe(link: Link, onStatus: (s: string) => void, onPe
           const moved = await changedSince(manifest, [...m.put.map((u) => u.id), ...m.del.map((d) => d.id)]);
           const put = m.put.filter((u) => !moved.has(u.id));
           const del = m.del.filter((d) => !moved.has(d.id));
-          await snapshot(host.deviceId);
+          await snapshot(host.deviceId, [...put, ...del].map((x) => x.id));
           await writeUnits(put, del);
           await link.send({ type: 'applied', skipped: moved.size, took: put.length, deleted: del.length } satisfies Wire);
           await finish(link, host.deviceId);

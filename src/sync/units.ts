@@ -3,9 +3,18 @@
 // remembers, per other device, the fingerprint each unit had when they last agreed (the "base"),
 // so a change on one side is told apart from changes on both (a real conflict).
 import { normalizeChat, repo } from '../db/db';
-import { STORY_PROMPT, type Chat, type CodexBook, type HelperDef, type HelperThread, type Message, type Preset, type StyleModule } from '../types';
+import { STORY_PROMPT, type Chat, type CodexBook, type HelperDef, type HelperThread, type Message, type Preset, type StyleModule, type Suggestion } from '../types';
 
-export interface StoryUnit { kind: 'story'; id: string; chat: Chat; messages: Message[]; book?: CodexBook; threads: HelperThread[] }
+export interface StoryUnit {
+  kind: 'story';
+  id: string;
+  chat: Chat;
+  messages: Message[];
+  book?: CodexBook;
+  threads: HelperThread[];
+  /** Helper suggestion cards still waiting (the Helper conversations show them). Left out when none. */
+  cards?: Suggestion[];
+}
 export interface BookUnit { kind: 'book'; id: string; book: CodexBook }
 /** A Library style module or custom Helper (kept in settings on each device). */
 export interface StyleUnit { kind: 'style'; id: string; item: StyleModule }
@@ -59,8 +68,12 @@ export function syncView(u: Unit): unknown {
     messages: [...u.messages].sort((a, b) => a.order - b.order),
     book: book(u.book),
     threads: [...u.threads].sort((a, b) => a.id.localeCompare(b.id)).map((t) => ({ ...t, updatedAt: undefined })),
+    cards: u.cards?.length ? [...u.cards].sort((a, b) => a.id.localeCompare(b.id)) : undefined,
   };
 }
+
+/** The cards that travel with a story: Helper suggestions not yet accepted or rejected. */
+export const travellingCards = (all: Suggestion[]) => all.filter((x) => x.status === 'pending' && x.source === 'helper');
 
 export const hashUnit = (u: Unit) => sha(stableStringify(syncView(u)));
 
@@ -72,7 +85,8 @@ export async function loadUnits(): Promise<Unit[]> {
   const books = await repo.all('codex');
   const out: Unit[] = [];
   for (const c of chats) {
-    out.push({ kind: 'story', id: c.id, chat: c, messages: await repo.messages(c.id), book: books.find((b) => b.id === c.codexId), threads: await repo.byChat('helperThreads', c.id) });
+    const cards = travellingCards(await repo.byChat('suggestions', c.id));
+    out.push({ kind: 'story', id: c.id, chat: c, messages: await repo.messages(c.id), book: books.find((b) => b.id === c.codexId), threads: await repo.byChat('helperThreads', c.id), ...(cards.length ? { cards } : {}) });
   }
   for (const b of books) if (!b.chatId) out.push({ kind: 'book', id: b.id, book: b });
   const settings = await repo.getSettings();
@@ -163,7 +177,7 @@ export function plan(here: Manifest, there: Manifest, base: Record<string, strin
  * else differs), the longer one wins with nothing lost. Otherwise undefined: a real conflict.
  */
 export function mergeStories(a: StoryUnit, b: StoryUnit): StoryUnit | undefined {
-  const sv = (u: StoryUnit) => syncView(u) as { chat: unknown; book: unknown; messages: Message[]; threads: HelperThread[] };
+  const sv = (u: StoryUnit) => syncView(u) as { chat: unknown; book: unknown; messages: Message[]; threads: HelperThread[]; cards?: Suggestion[] };
   const x = sv(a);
   const y = sv(b);
   if (stableStringify(x.chat) !== stableStringify(y.chat) || stableStringify(x.book) !== stableStringify(y.book)) return undefined;
@@ -176,7 +190,11 @@ export function mergeStories(a: StoryUnit, b: StoryUnit): StoryUnit | undefined 
     const cur = threads.get(t.id);
     if (!cur || t.messages.length > cur.messages.length) threads.set(t.id, t);
   }
-  return { ...long, chat: { ...long.chat, updatedAt: Math.max(a.chat.updatedAt, b.chat.updatedAt) }, threads: [...threads.values()] };
+  // Waiting Helper cards: both sides' (a card answered on one side changed the notes there, so
+  // that one never gets this far).
+  const cards = new Map<string, Suggestion>();
+  for (const x of [...(short.cards ?? []), ...(long.cards ?? [])]) cards.set(x.id, x);
+  return { ...long, chat: { ...long.chat, updatedAt: Math.max(a.chat.updatedAt, b.chat.updatedAt) }, threads: [...threads.values()], ...(cards.size ? { cards: [...cards.values()] } : {}) };
 }
 
 // ---------- Deletions ----------

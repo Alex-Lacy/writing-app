@@ -66,3 +66,14 @@ describe('merging a story changed on both', () => {
     expect(stableStringify({ b: 1, a: [2, { d: 1, c: 2 }] })).toBe('{"a":[2,{"c":2,"d":1}],"b":1}');
   });
 });
+
+describe('waiting Helper cards travel with the story', () => {
+  const card = (id: string) => ({ id, chatId: 'c', source: 'helper', status: 'pending', target: { kind: 'background' }, before: '', after: id, createdAt: 0 }) as never;
+  it('leaves the fingerprint as it was when there are none, and merges both sides', async () => {
+    const base = { kind: 'story' as const, id: 'c', chat, messages: [msg('m1', 0, 'One.')], threads: [] };
+    expect(await hashUnit({ ...base, cards: [] })).toBe(await hashUnit(base));
+    expect(await hashUnit({ ...base, cards: [card('x')] })).not.toBe(await hashUnit(base));
+    const merged = mergeStories({ ...base, cards: [card('x')] }, { ...base, messages: [...base.messages, msg('m2', 1, 'Two.')], cards: [card('y')] })!;
+    expect(merged.cards!.map((x) => x.id).sort()).toEqual(['x', 'y']);
+  });
+});

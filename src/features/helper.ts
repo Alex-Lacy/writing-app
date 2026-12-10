@@ -42,8 +42,27 @@ async function threadFor(chatId: string, helperId: string): Promise<HelperThread
   return found ?? { id: uid(), chatId, helperId, messages: [], updatedAt: Date.now() };
 }
 
+/** Turns kept exactly as they were; older ones keep only the start of long thinking and wiki pages. */
+const KEEP_FULL = 8;
+const cutTo = (text: string, n: number, note: string) => (text.length > n ? `${text.slice(0, n).trimEnd()}… ${note}` : text);
+
+/**
+ * Older turns' thinking and looked-up page text are shortened, so a long Helper conversation
+ * doesn't grow without end in storage, backups and every sync. Exported for tests.
+ */
+export function compactThread(messages: HelperMessage[]): HelperMessage[] {
+  const from = messages.length - KEEP_FULL;
+  return messages.map((m, i) => {
+    if (i >= from) return m;
+    let next = m;
+    if (m.reasoning && m.reasoning.length > 2000) next = { ...next, reasoning: cutTo(m.reasoning, 600, '(older thinking shortened to save space)') };
+    if (m.role === 'tool' && m.content.length > 2000) next = { ...next, content: m.content.split(/\n(?=## )/).map((b) => cutTo(b, 500, '(page text shortened to save space)')).join('\n') };
+    return next;
+  });
+}
+
 async function saveThread(t: HelperThread) {
-  const next = { ...t, updatedAt: Date.now() };
+  const next = { ...t, messages: compactThread(t.messages), updatedAt: Date.now() };
   const s = useStore.getState();
   if (t.chatId === s.currentChatId) useStore.setState({ helperThreads: [...s.helperThreads.filter((x) => x.id !== t.id), next] });
   await repo.put('helperThreads', next);

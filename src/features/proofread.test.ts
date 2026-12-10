@@ -4,7 +4,7 @@ import { budget } from '../ai/budget';
 import { DEFAULT_WRITING, type Chat } from '../types';
 
 const { useStore } = await import('../store/store');
-const { findInRange, issueCards, parseIssues, proofCodexScore, proofHead, proofSections, stylesOn } = await import('./proofread');
+const { findInRange, issueCards, parseIssues, placeChunk, proofCodexScore, proofHead, proofSections, stylesOn } = await import('./proofread');
 
 const words = (n: number, w = 'w') => Array.from({ length: n }, (_, i) => `${w}${i}.`).join(' ');
 const chat = { id: 'c', num: 1, title: 'T', systemPrompt: 'Be good.', writing: { ...DEFAULT_WRITING, background: 'A port city.' }, codexId: 'b', styleIds: ['s1'] } as unknown as Chat;
@@ -78,5 +78,16 @@ describe('Proofread', () => {
     const plain = proofSections(chat, { passage, before: '', after: '', summary: '' }, false);
     expect(plain.some((s) => s.id === 'styles')).toBe(false);
     expect(proofHead({ grammar: false, thorough: false, style: false, styleMax: 0 })).not.toContain('Style modules');
+  });
+});
+
+describe('whole-story proofread after a fix is accepted mid-run', () => {
+  it('finds the next part where it moved to', () => {
+    const was = 'Alpha one.\n\nBeta two.';
+    const piece = 'Beta two.';
+    const now = 'Alpha one, longer now.\n\nBeta two.';
+    expect(now.slice(placeChunk(now, piece, was.indexOf(piece), 1).from)).toBe('Beta two.');
+    // Edited inside the part itself: the part of the text as it is now.
+    expect(placeChunk('Alpha one.\n\nBeta 2.', piece, was.indexOf(piece), 0).from).toBe(0);
   });
 });

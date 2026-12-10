@@ -118,9 +118,14 @@ export const repo = {
     await (await db()).put('kv', v, key);
   },
   /** Sync: replaces a story (chat, messages, own Codex, Helper conversations) with another copy, in one go. */
-  async replaceStory(u: { chat: Chat; messages: Message[]; book?: CodexBook; threads: HelperThread[] }) {
+  async replaceStory(u: { chat: Chat; messages: Message[]; book?: CodexBook; threads: HelperThread[]; cards?: Suggestion[] }) {
     const d = await db();
-    const tx = d.transaction(['chats', 'messages', 'helperThreads', 'codex'], 'readwrite');
+    const tx = d.transaction(['chats', 'messages', 'helperThreads', 'codex', 'suggestions'], 'readwrite');
+    // Waiting Helper cards come with the story; ones it no longer has were answered on the other device.
+    const cards = new Set((u.cards ?? []).map((x) => x.id));
+    for (const x of await tx.objectStore('suggestions').index('byChat').getAll(u.chat.id))
+      if (x.status === 'pending' && x.source === 'helper' && !cards.has(x.id)) await tx.objectStore('suggestions').delete(x.id);
+    for (const x of u.cards ?? []) await tx.objectStore('suggestions').put(x);
     const keep = new Set(u.messages.map((m) => m.id));
     for (const k of await tx.objectStore('messages').index('byChat').getAllKeys(u.chat.id)) if (!keep.has(k)) await tx.objectStore('messages').delete(k);
     const threads = new Set(u.threads.map((t) => t.id));
@@ -129,6 +134,45 @@ export const repo = {
     for (const m of u.messages) await tx.objectStore('messages').put(m);
     for (const t of u.threads) await tx.objectStore('helperThreads').put(t);
     if (u.book) await tx.objectStore('codex').put(u.book);
+    await tx.done;
+  },
+  /**
+   * Copies of the stories and Codex books with these ids (a story with its messages, Helper
+   * conversations, cards and own book), for undoing a sync without copying everything.
+   */
+  async exportSome(ids: string[]): Promise<BackupData> {
+    const d = await db();
+    const want = new Set(ids);
+    const chats = (await d.getAll('chats')).filter((c) => want.has(c.id));
+    const books = (await d.getAll('codex')).filter((b) => want.has(b.id) || (b.chatId && want.has(b.chatId)) || chats.some((c) => c.codexId === b.id));
+    const each = async <T>(get: (id: string) => Promise<T[]>) => (await Promise.all(chats.map((c) => get(c.id)))).flat();
+    return {
+      version: 2,
+      exportedAt: Date.now(),
+      chats,
+      messages: await each((id) => d.getAllFromIndex('messages', 'byChat', id)),
+      codex: books,
+      suggestions: await each((id) => d.getAllFromIndex('suggestions', 'byChat', id)),
+      helperThreads: await each((id) => d.getAllFromIndex('helperThreads', 'byChat', id)),
+    } as BackupData;
+  },
+  /** Undo for a sync saved with exportSome: those ids go back to how they were (gone if they were new). */
+  async restoreSome(ids: string[], data: BackupData) {
+    const d = await db();
+    const tx = d.transaction(['chats', 'messages', 'codex', 'suggestions', 'helperThreads'], 'readwrite');
+    for (const id of ids) {
+      const chat = await tx.objectStore('chats').get(id);
+      await tx.objectStore('chats').delete(id);
+      for (const st of ['messages', 'suggestions', 'helperThreads'] as const)
+        for (const k of await tx.objectStore(st).index('byChat').getAllKeys(id)) await tx.objectStore(st).delete(k);
+      await tx.objectStore('codex').delete(id);
+      if (chat?.codexId) await tx.objectStore('codex').delete(chat.codexId);
+    }
+    for (const c of data.chats ?? []) await tx.objectStore('chats').put(c);
+    for (const m of data.messages ?? []) await tx.objectStore('messages').put(m);
+    for (const b of data.codex ?? []) await tx.objectStore('codex').put(b);
+    for (const x of data.suggestions ?? []) await tx.objectStore('suggestions').put(x);
+    for (const h of data.helperThreads ?? []) await tx.objectStore('helperThreads').put(h);
     await tx.done;
   },
   /** Undo for sync: puts every story, message, Codex book and conversation back as they were. */

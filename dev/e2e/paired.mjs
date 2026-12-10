@@ -46,6 +46,9 @@ await phone.waitForSelector('.sync .modal-body >> text=Close', { timeout: 40000 
 await desk.getByRole('button', { name: 'Close' }).click();
 await phone.getByRole('button', { name: 'Close' }).click();
 console.log('1 paired. phone stories:', await phone.locator('.chat-item').count());
+// Pairing by code agrees a long random key for later syncs (the code itself is short).
+const keyLen = (p) => p.evaluate(() => new Promise((res) => { const r = indexedDB.open('writing-studio'); r.onsuccess = () => { const g = r.result.transaction('kv').objectStore('kv').get('syncPairs'); g.onsuccess = () => res(g.result?.map((x) => x.secret.length)); }; }));
+console.log('   pair key lengths, desk and phone:', await keyLen(desk), await keyLen(phone));
 
 // 2. Phone writes something; desk presses Sync now. The phone's modal is closed.
 await newStory(phone, 'Beta from phone.');

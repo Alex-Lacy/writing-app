@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { codexBlocks, matchKey, scanText, tagsBlocks, triggeredEntries } from '../context/codex';
-import { splitReply } from '../features/helper';
+import { compactThread, splitReply } from '../features/helper';
 import { keepWordsFor, mergePlan, nextStretch } from '../features/summary';
 import { toSuggestions } from '../features/updates';
 import type { CodexEntry, Message } from '../types';
@@ -177,6 +177,15 @@ describe('model proposals', () => {
       { type: 'codex-remove', entry: 'Nobody' },
     ]);
     expect(out.map((x) => x.target.kind)).toEqual(['codex-edit', 'codex-add', 'length']);
+  });
+  it('shortens old thinking and wiki pages in a long Helper conversation, never the newest turns', () => {
+    const long = 'x'.repeat(5000);
+    const msgs = Array.from({ length: 12 }, (_, i) => ({ role: (i % 3 === 1 ? 'tool' : 'assistant') as 'tool' | 'assistant', content: i % 3 === 1 ? `# Lookup results\n## Read A\n${long}\n## Read B\n${long}` : 'Answer.', reasoning: long, createdAt: i }));
+    const out = compactThread(msgs);
+    expect(out[0].reasoning!.length).toBeLessThan(700);
+    expect(out[1].content).toContain('## Read B');
+    expect(out[1].content.length).toBeLessThan(1300);
+    expect(out.slice(4)).toEqual(msgs.slice(4));
   });
   it('splits a Helper reply into words and a changes block', () => {
     const r = splitReply('Here you go.\n\n```changes\n[{"type":"title","text":"Harbour Lights"}]\n```');
