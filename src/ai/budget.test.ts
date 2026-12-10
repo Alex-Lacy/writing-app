@@ -11,6 +11,21 @@ describe('budget', () => {
   ] };
   const story: Section = { id: 'story', label: 'Recent story', keep: 40, floor: 400, keepEnd: 'end', text: `OLDEST ${words(3000)} NEWEST` };
 
+  it('cuts long looked-up pages back before the notes go below their floor', () => {
+    const summary: Section = { id: 'summary', label: 'Story so far', keep: 90, floor: 1500, text: words(1500, 'sum') };
+    const pages = `# Lookup results\n## Read Mara\nMARA ${words(4000, 'm')}\n## Read Rell\nRELL ${words(4000, 'r')}`;
+    const t: Turn[] = [{ role: 'user', content: 'Check Mara and Rell.' }, { role: 'assistant', content: 'Looking.' }, { role: 'user', content: pages, shrinkTo: 1500 }];
+    const r = budget({ head: 'H', sections: [codex, summary], turns: t, keepTurns: 4, reply: { want: 2000, floor: 1500 }, limit: 12000 });
+    expect(r.report.find((x) => x.id === 'summary')!.status).not.toBe('left out');
+    expect(r.report.find((x) => x.id === 'codex')!.status).toBe('full');
+    const sent = r.turns.at(-1)!.content;
+    // Both pages keep their start.
+    expect(sent).toContain('MARA');
+    expect(sent).toContain('RELL');
+    expect(sent.length).toBeLessThan(pages.length / 2);
+    expect(r.error).toBeUndefined();
+  });
+
   it('sends everything when it fits', () => {
     const r = budget({ head: 'H', sections: [codex, story], turns: turns(4), keepTurns: 4, reply: { want: 4000, floor: 2000 }, limit: 100000 });
     expect(r.report.every((x) => x.status === 'full')).toBe(true);

@@ -78,6 +78,7 @@ function Providers({ onDone }: { onDone: () => void }) {
               <label className="field" title="The most context this service allows, whatever the model supports"><span>Context limit (tokens)</span><NumberInput value={p.contextLimit} min={512} fallback={8192} onChange={(n) => update(p, { contextLimit: n })} /></label>
             </div>
             <label className="field"><span>Address (base URL)</span><input value={p.baseUrl} onChange={(e) => update(p, { baseUrl: e.target.value.trim() })} /></label>
+            <label className="switch small" title="Some models (several Gemma and Mistral builds, often on local servers) reject a request where two messages in a row come from the same side, as in an imported story."><input type="checkbox" checked={!!p.joinTurns} onChange={(e) => update(p, { joinTurns: e.target.checked || undefined })} /> Join back-to-back messages from the same side (for models that need turns to alternate)</label>
           </details>
           <div className="row">
             <button onClick={() => test(p)}>Test connection</button>

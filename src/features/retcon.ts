@@ -5,9 +5,10 @@ import { create } from 'zustand';
 import { parseJson, runJob } from '../ai/jobs';
 import { locate } from '../components/messageHooks';
 import { uid } from '../lib/id';
-import { useStore } from '../store/store';
+import { codexBooksFor, contextLimitFor, useStore } from '../store/store';
+import { codexBlocks, triggeredEntries } from '../context/codex';
 import { accept, addSuggestions, reject, undo } from '../store/suggestions';
-import { activeSwipe, type Message, type Suggestion } from '../types';
+import { activeSwipe, type Chat, type Message, type Suggestion } from '../types';
 
 const CHUNK = 12000;
 
@@ -61,6 +62,39 @@ export function findQuote(content: string, quote: string): { from: number; to: n
   return locate(content, q);
 }
 
+/**
+ * What the model should know besides the note: Background, Canon updates, and the Codex entries
+ * the messages mention (so a retcon checks against today's facts, not only the note).
+ */
+function notesFor(chat: Chat, text: string): string {
+  const out: string[] = [];
+  if (chat.writing.background?.trim()) out.push(`# Story notes (Background)\n${chat.writing.background.trim()}`);
+  if (chat.canon?.text.trim()) out.push(`# Canon updates (newer than the story: where they disagree, these are right)\n${chat.canon.text.trim()}`);
+  const { hits } = triggeredEntries(codexBooksFor(chat), text, Math.floor(contextLimitFor(chat) * 0.08));
+  if (hits.length) out.push(`# Codex entries for who and what appears here\n${codexBlocks(hits).map((b) => b.text).join('\n')}`);
+  return out.length ? `\n\n${out.join('\n\n')}` : '';
+}
+
+/**
+ * A retcon note from the notes changes accepted lately (Codex edits and additions, Canon updates
+ * and Background from the Helpers or suggested updates), newest first, or '' when there are none.
+ */
+export function noteFromChanges(cards: Suggestion[], since = Date.now() - 2 * 864e5, maxChars = 4000): string {
+  const lines: string[] = [];
+  const recent = cards
+    .filter((x) => x.status === 'accepted' && x.createdAt >= since && ['helper', 'updates', 'import'].includes(x.source))
+    .sort((a, b) => b.createdAt - a.createdAt);
+  for (const x of recent) {
+    const t = x.target;
+    const name = t.kind === 'codex-edit' || t.kind === 'codex-add' ? t.entry.name : t.kind === 'canon' ? 'Canon' : t.kind === 'background' ? 'Background' : undefined;
+    if (!name || !x.after.trim()) continue;
+    const line = `- ${name}: ${x.after.trim().replace(/\s*\n\s*/g, ' ')}`;
+    if (lines.join('\n').length + line.length > maxChars) break;
+    lines.push(line);
+  }
+  return lines.length ? `These notes changed; make the story agree with them:\n${lines.join('\n')}` : '';
+}
+
 export async function startRetcon(chatId: string, note: string, scope: { fromId?: string; count?: number }) {
   const s = useStore.getState();
   const chat = s.chats.find((c) => c.id === chatId);
@@ -82,7 +116,7 @@ export async function startRetcon(chatId: string, note: string, scope: { fromId?
         maxTokens: 2500,
         temperature: 0.3,
         messages: [
-          { role: 'system', content: `${PROMPT}${chat.writing.background?.trim() ? `\n\n# Story notes (Background)\n${chat.writing.background.trim()}` : ''}` },
+          { role: 'system', content: `${PROMPT}${notesFor(chat, text)}` },
           { role: 'user', content: `# Retcon note\n${note.trim()}\n\n# Messages\n${text}` },
         ],
       });

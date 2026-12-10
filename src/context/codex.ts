@@ -5,22 +5,49 @@ import { estimateTokens } from './tokens';
 // Codex: entries are sent only when one of their trigger words shows up in the recent story,
 // so a big Codex costs nothing until it's relevant.
 
-/** How many recent messages are scanned for trigger words. */
+/** How many recent messages are scanned for trigger words (more when they are short, see scanText). */
 export const CODEX_SCAN = 4;
+/** Words of recent story scanned at least, so a run of short messages still finds who's around. */
+export const CODEX_SCAN_WORDS = 1500;
 /** Share of the context window the Codex may use. */
 export const CODEX_SHARE = 0.15;
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The text trigger words are looked for in: the newest CODEX_SCAN messages, or more (up to 12)
+ * until about CODEX_SCAN_WORDS words, plus what the next reply is asked to write about: the
+ * Steering note and the outline's current beat.
+ */
+export function scanText(recent: string[], extra: (string | undefined)[] = []): string {
+  const picked: string[] = [];
+  let words = 0;
+  for (let i = recent.length - 1; i >= 0 && picked.length < 12; i--) {
+    if (picked.length >= CODEX_SCAN && words >= CODEX_SCAN_WORDS) break;
+    picked.unshift(recent[i]);
+    words += recent[i].split(/\s+/).length;
+  }
+  return [...picked, ...extra.filter(Boolean)].join('\n');
+}
+
+// Compiled trigger patterns, kept between sends (a big Codex has hundreds).
+const patterns = new Map<string, RegExp | undefined>();
+function patternFor(key: string): RegExp | undefined {
+  if (patterns.has(key)) return patterns.get(key);
+  const re = key.length > 2 && key.startsWith('/') && key.lastIndexOf('/') > 0
+    ? safeRegex(key.slice(1, key.lastIndexOf('/')), (key.slice(key.lastIndexOf('/') + 1) || 'i').replace(/[gy]/g, ''))
+    : new RegExp(`(^|[^\\p{L}\\p{N}_])${esc(key)}(?=$|[^\\p{L}\\p{N}_])`, 'iu');
+  if (patterns.size > 5000) patterns.clear();
+  patterns.set(key, re);
+  return re;
+}
 
 /** The first key of an entry that appears in the text, or undefined. */
 export function matchKey(entry: CodexEntry, text: string): string | undefined {
   for (const raw of entry.keys) {
     const key = raw.trim();
     if (!key) continue;
-    const re = key.length > 2 && key.startsWith('/') && key.lastIndexOf('/') > 0
-      ? safeRegex(key.slice(1, key.lastIndexOf('/')), key.slice(key.lastIndexOf('/') + 1) || 'i')
-      : new RegExp(`(^|[^\\p{L}\\p{N}_])${esc(key)}(?=$|[^\\p{L}\\p{N}_])`, 'iu');
-    if (re?.test(text)) return key;
+    if (patternFor(key)?.test(text)) return key;
   }
   return undefined;
 }

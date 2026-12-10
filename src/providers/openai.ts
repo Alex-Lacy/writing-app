@@ -107,8 +107,24 @@ export function friendlyError(e: unknown, providerName = 'the provider'): string
   if ((e as ProviderError)?.status === 429) return `${providerName} is rate-limiting requests. Wait a minute and try again.`;
   if (/image|vision|multimodal|image_url/i.test(msg) && (e as ProviderError)?.status !== undefined && (e as ProviderError).status! < 500)
     return `This model can't take images (${msg.slice(0, 120)}). Pick a model marked Vision, or delete the image from your message.`;
+  if (/alternat|roles? must|conversation roles/i.test(msg) && (e as ProviderError)?.status !== undefined && (e as ProviderError).status! < 500)
+    return `This model needs your messages and its messages to take turns (${msg.slice(0, 120)}). Turn on "Join back-to-back messages from the same side" under Settings, Providers, Service details.`;
   if ((e as ProviderError)?.status === 401) return `${providerName} rejected the API key (401). Check the key in Settings → Providers.`;
   return msg;
+}
+
+/**
+ * Back-to-back messages from the same side joined into one, for models whose chat template wants
+ * strict turns (an imported story is a long run of the model's own messages).
+ */
+export function joinTurns(messages: WireMessage[]): WireMessage[] {
+  const out: WireMessage[] = [];
+  for (const m of messages) {
+    const last = out.at(-1);
+    if (last && m.role !== 'system' && last.role === m.role && typeof last.content === 'string' && typeof m.content === 'string') out[out.length - 1] = { ...last, content: `${last.content}\n\n${m.content}` };
+    else out.push(m);
+  }
+  return out;
 }
 
 export function buildBody(model: string, messages: WireMessage[], params: GenParams, stream: boolean) {
@@ -144,7 +160,7 @@ export async function* streamChat(
   const res = await fetch(`${base(p)}/chat/completions`, {
     method: 'POST',
     headers: headers(p),
-    body: JSON.stringify({ ...buildBody(model, messages, params, true), ...extra }),
+    body: JSON.stringify({ ...buildBody(model, p.joinTurns ? joinTurns(messages) : messages, params, true), ...extra }),
     signal,
   });
   if (!res.ok) throw await errorFrom(res);

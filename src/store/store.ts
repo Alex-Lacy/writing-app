@@ -2,8 +2,8 @@ import { create } from 'zustand';
 import { normalizeChat, normalizeWriting, repo } from '../db/db';
 import { buildContext, textOf, writingBlocks, type BuildResult, type HistoryItem } from '../context/build';
 import { backstopCut, lengthBlocks } from '../context/length';
-import { CODEX_SCAN, CODEX_SHARE, codexBlocks, globalNotesBlocks, styleBlocks, tagsBlocks, summaryBlocks, triggeredEntries, canonBlocks, styleReminderBlocks } from '../context/codex';
-import { outlineBlocks } from '../context/outline';
+import { scanText, CODEX_SHARE, codexBlocks, globalNotesBlocks, styleBlocks, tagsBlocks, summaryBlocks, triggeredEntries, canonBlocks, styleReminderBlocks } from '../context/codex';
+import { outlineBlocks, parseOutline } from '../context/outline';
 import { calibrate, currentCharsPerToken, setCharsPerToken } from '../context/tokens';
 import { friendlyError, streamChat, type ProviderError, type WireMessage } from '../providers/openai';
 import { applySplit } from '../providers/thinkSplitter';
@@ -79,6 +79,8 @@ export interface RewriteTarget { messageId: string; from?: number; to?: number; 
 
 let abort: AbortController | null = null;
 let streamingChatId: string | undefined;
+/** The story a reply is being written into right now, if any. */
+export const writingInto = () => (get().streamingId ? streamingChatId : undefined);
 /** How often a streaming reply is written to storage, so a killed app keeps most of it. */
 export const SAVE_EVERY_MS = 2000;
 
@@ -420,7 +422,9 @@ export function buildFor(chat: Chat, msgs: Message[], opts: { continueLast?: boo
   const s = get();
   const history = historyItems(msgs, !!modelFor(chat, s)?.vision);
   const limit = contextLimitFor(chat, s);
-  const recent = history.slice(-CODEX_SCAN).map((h) => textOf(h.content)).join('\n');
+  // Recent story, plus what the reply is asked to write about next.
+  const ol = chat.outline && !chat.outline.off ? parseOutline(chat.outline.text) : undefined;
+  const recent = scanText(history.slice(-12).map((h) => textOf(h.content)), [chat.writing.steering, ol?.beats[ol.current]]);
   const { hits, dropped } = triggeredEntries(codexBooksFor(chat, s), recent, Math.floor(limit * CODEX_SHARE));
   const ctx = buildContext({
     systemPrompt: chat.systemPrompt,

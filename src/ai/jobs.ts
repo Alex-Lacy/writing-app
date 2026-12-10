@@ -234,8 +234,11 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
         try {
           o.onProgress?.({ phase: 'sent', reasoning: reasoning.length });
           watch(FIRST_BYTE_MS, `${m.provider.name} didn't start the reply within ${FIRST_BYTE_MS / 60_000} minutes (the model may be busy). Try again in a moment.`);
-          const limit = knownLimit(m.modelId, m.contextLength);
-          // Unknown window: assume a common plan size, so a Helper doesn't send everything it could.
+          // The model's window (listed or learned), never past the Context limit set for the service;
+          // unknown: that limit, else a common plan size, so a Helper doesn't send everything it could.
+          const known = knownLimit(m.modelId, m.contextLength);
+          const cap = m.provider.contextLimit > 0 ? m.provider.contextLimit : undefined;
+          const limit = known && cap ? Math.min(known, cap) : known ?? cap;
           const window = limit ?? 32768;
           const built = o.fit?.(window - thinkRoom(), scale);
           if (built?.error) throw new Error(built.error);
@@ -244,7 +247,7 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
           const spare = built?.promptTokens && thinkRoom() ? Math.min(MAX_THINKING_OUT, window - built.promptTokens - 600) : 0;
           const fit = built ? { messages: built.messages, maxOut: Math.max(built.maxTokens + thinkRoom(), spare) } : fitRequest(o.messages, (o.maxTokens ?? 2048) + thinkRoom(), limit, scale);
           lastSent = fit.messages;
-          if (!built && fit.maxOut < Math.min(1024, (o.maxTokens ?? 2048) + thinkRoom())) throw new Error(`This is too long for ${m.modelId.split('/').pop()}'s ${knownLimit(m.modelId, m.contextLength)?.toLocaleString()}-token window on your plan, even without the earlier conversation. Pick a model with a bigger window, or shorten the story's setup or Codex.`);
+          if (!built && fit.maxOut < Math.min(1024, (o.maxTokens ?? 2048) + thinkRoom())) throw new Error(`This is too long for ${m.modelId.split('/').pop()}'s ${window.toLocaleString()}-token window on your plan, even without the earlier conversation. Pick a model with a bigger window, or shorten the story's setup or Codex.`);
           let finish: string | undefined;
           for await (const ev of streamChat(m.provider, m.modelId, fit.messages, { maxTokens: fit.maxOut, temperature: o.temperature ?? 0.5 }, step.signal, extra(), !!thinkRoom())) {
             watch(SILENT_MS, `The reply stopped arriving for ${SILENT_MS / 60_000} minutes, so it was ended. Try again.`);

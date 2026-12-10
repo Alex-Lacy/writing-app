@@ -7,8 +7,9 @@
 //      lists item by item, least relevant items first);
 //   2. older chat turns are folded into a short recap (newest kept turns stay whole);
 //   3. the reply room shrinks, but never below its floor;
-//   4. sections go below their floor / are left out, least important first (pinned ones never);
-//   5. kept turns go, all but the last message.
+//   4. bulky turns that may shrink (looked-up wiki pages) are cut back to their floor, oldest first;
+//   5. sections go below their floor / are left out, least important first (pinned ones never);
+//   6. kept turns go, all but the last message.
 // If even that doesn't fit, it says what's too big rather than sending a request that will fail.
 import { estimateTokens } from '../context/tokens';
 
@@ -40,6 +41,8 @@ export interface Section {
 export interface Turn {
   role: 'user' | 'assistant';
   content: string;
+  /** May be cut down to this many tokens (each "## " block keeps its share) before notes are. */
+  shrinkTo?: number;
 }
 
 export interface BudgetInput {
@@ -112,6 +115,14 @@ export function cutItems(items: Item[], tokens: number, est = estimateTokens): {
   return { text, kept: whole.size };
 }
 
+/** Cuts text made of "## " blocks so each block keeps its share of `tokens`, from its start. */
+export function cutBlocks(text: string, tokens: number, est = estimateTokens): string {
+  const full = est(text);
+  if (full <= tokens) return text;
+  const blocks = text.split(/\n(?=## )/);
+  return blocks.map((b) => cutText(b, Math.max(40, Math.floor((est(b) * tokens) / full)), 'start', est)).join('\n');
+}
+
 const sectionText = (s: Section) => (s.items ? s.items.map((i) => i.text).join('\n') : s.text ?? '');
 
 /** First couple of sentences of a turn, for the recap of older chat. */
@@ -130,6 +141,8 @@ export function budget(o: BudgetInput): BudgetResult {
   const keepTurns = Math.max(1, o.keepTurns);
   let kept = o.turns;
   let recap: string[] = [];
+  /** Turns cut down to a size (tokens). */
+  const turnSize = new Map<Turn, number>();
   let reply = o.reply.want;
   const render = (): { system: string; turns: Turn[] } => {
     const body = secs
@@ -141,7 +154,8 @@ export function budget(o: BudgetInput): BudgetResult {
       })
       .filter(Boolean);
     const recapText = recap.length ? `## Earlier in this conversation (shortened)\n${recap.join('\n')}` : '';
-    return { system: [o.head, ...body, recapText].filter(Boolean).join('\n\n'), turns: kept };
+    const turns = kept.map((t) => (turnSize.has(t) ? { role: t.role, content: cutBlocks(t.content, turnSize.get(t)!, est) } : t));
+    return { system: [o.head, ...body, recapText].filter(Boolean).join('\n\n'), turns };
   };
   const used = () => {
     const r = render();
@@ -165,12 +179,19 @@ export function budget(o: BudgetInput): BudgetResult {
   while (!fits() && recap.length) recap = recap.slice(1);
   // 3. Less room for the reply, down to its floor.
   if (!fits()) reply = Math.max(o.reply.floor, reply - over());
-  // 4. Below floors, then out.
+  // 4. Looked-up pages, oldest first, down to their floor.
+  for (const t of kept) {
+    if (fits()) break;
+    if (t.shrinkTo === undefined) continue;
+    const now = est(t.content);
+    turnSize.set(t, Math.max(t.shrinkTo, Math.min(turnSize.get(t) ?? now, now - over())));
+  }
+  // 5. Below floors, then out.
   for (const s of byKeep) {
     if (fits()) break;
     size.set(s.id, Math.max(0, size.get(s.id)! - over()));
   }
-  // 5. Kept turns, all but the last message.
+  // 6. Kept turns, all but the last message.
   while (!fits() && kept.length > 1) kept = kept.slice(1);
   // A conversation should start with the person, not a Helper reply.
   while (kept.length > 1 && kept[0].role === 'assistant') kept = kept.slice(1);

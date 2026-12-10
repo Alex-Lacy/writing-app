@@ -93,10 +93,14 @@ export function helperSections(r: HelperRequest): Section[] {
   return out;
 }
 
+/** Tokens a turn of lookup results keeps at least, when the window is tight. */
+const LOOKUP_FLOOR = 1500;
+
 /** Turns the Helper chat into model turns (lookup results go in as the person's side). */
 export function helperTurns(convo: HelperMessage[]) {
   return convo.map((m) =>
-    m.role === 'tool' ? { role: 'user' as const, content: `# Lookup results (from the app, not the person)\n${m.content}` }
+    // Wiki pages can be long: on a small window they're cut back before the story notes are.
+    m.role === 'tool' ? { role: 'user' as const, content: `# Lookup results (from the app, not the person)\n${m.content}`, shrinkTo: LOOKUP_FLOOR }
     : m.role === 'user' ? { role: 'user' as const, content: m.content }
     // A reply that ran out of room (or was stopped) while thinking has no words of its own.
     : { role: 'assistant' as const, content: m.content.trim() || '(No answer: I ran out of room while thinking.)' });
@@ -110,7 +114,7 @@ export function helperFit(r: HelperRequest, onReport?: (b: BudgetResult) => void
     const b = budget({ head: r.head, sections, turns, keepTurns: profileFor(r.helper.id).keepTurns, reply: { want: r.reply, floor: r.replyFloor }, limit, scale });
     onReport?.(b);
     useHelperContext.setState({ last: { ...b, chatId: r.chat.id, helperId: r.helper.id } });
-    return { messages: [{ role: 'system', content: b.system }, ...b.turns], maxTokens: b.reply, error: b.error, promptTokens: b.total };
+    return { messages: [{ role: 'system', content: b.system }, ...b.turns.map((t) => ({ role: t.role, content: t.content }))], maxTokens: b.reply, error: b.error, promptTokens: b.total };
   };
 }
 
