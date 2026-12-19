@@ -1,15 +1,29 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { LENGTH_BUCKETS, LENGTH_ORDER, type LengthBucket } from '../context/length';
 import { cancelResume, cancelWait, currentChat, insertMessage, modelFor, readyToWrite, send, stop, ui, updateChat, useStore } from '../store/store';
 import type { Attachment, ThinkingMode } from '../types';
 import { readAttachment } from '../lib/attach';
 import { useDraft } from './useDraft';
 
-export function Composer() {
+/** Phones: this much scrolling through the story (px) folds the message box away for reading. */
+const FOLD_AFTER_PX = 240;
+/** A flick keeps the story moving for a while after the finger lifts; that still counts as the reader scrolling. */
+const MOMENTUM_MS = 1500;
+const phone = () => typeof matchMedia !== 'undefined' && matchMedia('(max-width: 860px)').matches;
+/**
+ * The on-screen keyboard covers part of the page, so the reader is writing. Focus alone doesn't say:
+ * Android keeps the box focused after the keyboard is put away.
+ */
+const keyboardUp = () => !!window.visualViewport && window.innerHeight - window.visualViewport.height > 120;
+
+export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null> }) {
   const streaming = useStore((s) => !!s.streamingId);
   const waiting = useStore((s) => s.waiting);
   const resuming = useStore((s) => s.resuming);
-  const hidden = useStore((s) => s.composerHidden);
+  const folded = useStore((s) => s.composerHidden);
+  // Folded away by itself because the reader is scrolling through the story (phones). Not saved.
+  const [away, setAway] = useState(false);
+  const hidden = folded || away;
   const enterToSend = useStore((s) => s.settings.enterToSend);
   const chatId = useStore((s) => s.currentChatId);
   const chat = useStore((s) => currentChat(s));
@@ -18,6 +32,7 @@ export function Composer() {
   const [atts, setAtts] = useState<Attachment[]>([]);
   const file = useRef<HTMLInputElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
+  const wrap = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const el = ta.current;
@@ -32,7 +47,80 @@ export function Composer() {
   if (attsChat !== chatId) {
     setAttsChat(chatId);
     setAtts([]);
+    setAway(false);
   }
+
+  // Phones: scroll through the story for a bit and the box gets out of the way; reach the end
+  // (or tap ✎) and it comes back. It stays while it holds something: words, a file, a Cancel.
+  const state = useRef({ away: false, inUse: false });
+  useEffect(() => {
+    state.current = { away, inUse: folded || !!text.trim() || atts.length > 0 || !!waiting };
+  });
+  const pinEnd = useRef(false);
+  const show = () => {
+    const el = scroller?.current;
+    // At the end of the story: keep the last lines in view when the box takes its space back.
+    pinEnd.current = !!el && el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    state.current.away = false;
+    setAway(false);
+  };
+  useLayoutEffect(() => {
+    const el = scroller?.current;
+    if (pinEnd.current && el) el.scrollTo({ top: el.scrollHeight });
+    pinEnd.current = false;
+  }, [hidden, scroller]);
+  useEffect(() => {
+    const el = scroller?.current;
+    if (!el) return;
+    let touching = false;
+    let touchEnd = 0;
+    let wheel = 0;
+    let last = el.scrollTop;
+    let travel = 0;
+    let lastMove = 0;
+    const onTouchStart = () => { touching = true; };
+    const onTouchEnd = () => { touching = false; touchEnd = Date.now(); };
+    const onWheel = () => { wheel = Date.now(); };
+    const onScroll = () => {
+      const top = el.scrollTop;
+      const moved = Math.abs(top - last);
+      last = top;
+      const now = Date.now();
+      // Only the reader's own scrolling counts, not the view following a reply as it is written.
+      if (!(touching || now - touchEnd < MOMENTUM_MS || now - wheel < 300) || !phone()) return;
+      const toEnd = el.scrollHeight - top - el.clientHeight;
+      if (state.current.away) {
+        if (toEnd < 8) {
+          pinEnd.current = true;
+          state.current.away = false;
+          setAway(false);
+        }
+        return;
+      }
+      if (now - lastMove > 4000) travel = 0;
+      lastMove = now;
+      travel += moved;
+      if (travel < FOLD_AFTER_PX) return;
+      if (state.current.inUse || (document.activeElement === ta.current && keyboardUp())) return;
+      // Near the end the box would fold and come straight back as the story takes up its space.
+      if (toEnd < (wrap.current?.offsetHeight ?? 0) + 60) return;
+      travel = 0;
+      state.current.away = true;
+      setAway(true);
+    };
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    el.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    el.addEventListener('wheel', onWheel, { passive: true });
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchend', onTouchEnd);
+      el.removeEventListener('touchcancel', onTouchEnd);
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('scroll', onScroll);
+    };
+  }, [scroller]);
 
   const submit = () => {
     if (streaming || waiting || resuming) return;
@@ -46,6 +134,8 @@ export function Composer() {
   };
 
   const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+  // Phones: the box is narrow, and a long hint wraps into three lines and makes it that tall.
+  const narrow = phone();
 
   return (
     <>
@@ -54,10 +144,10 @@ export function Composer() {
       <div className="composer-mini">
         {streaming && <button className="stop small" onClick={stop}>Stop</button>}
         {resuming && !streaming && <span className="muted small composer-mini-note">Picking up…</span>}
-        <button className="composer-unfold" title="Show the message box" aria-label="Show the message box" onClick={() => ui.setComposerHidden(false)}>✎</button>
+        <button className="composer-unfold" title="Show the message box" aria-label="Show the message box" onClick={() => { show(); ui.setComposerHidden(false); }}>✎</button>
       </div>
     )}
-    <div className={`composer-wrap${hidden ? ' folded' : ''}`}>
+    <div ref={wrap} className={`composer-wrap${hidden ? ' folded' : ''}`}>
       {chat && (
         <div className="composer-opts">
           <label title="How long replies should be. Sent to the model as a soft instruction; replies that run far past it stop at a clean sentence or paragraph end.">
@@ -113,7 +203,7 @@ export function Composer() {
         ref={ta}
         value={text}
         rows={1}
-        placeholder={waiting ?? resuming ?? (streaming ? 'Writing…' : 'Write the next part, or send empty to let the AI go on')}
+        placeholder={waiting ?? resuming ?? (streaming ? 'Writing…' : narrow ? 'Write the next part…' : 'Write the next part, or send empty to let the AI go on')}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {
           const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));

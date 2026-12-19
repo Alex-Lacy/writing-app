@@ -57,8 +57,10 @@ export function StoryPanel() {
     <aside ref={ref} className={`panel${wide ? ' wide' : ''}`} style={width ? ({ '--pw': `${width}px` } as React.CSSProperties) : undefined}>
       <div className="panel-resize" onPointerDown={drag} onDoubleClick={() => void saveSettings({ panelWidth: undefined, panelWide: undefined })} title="Drag to resize; double-click for the usual width" />
       <header className="panel-head">
-        <b>#{chat.num} Story panel</b>
-        {words > 0 && <span className="muted word-count">{words.toLocaleString()} words</span>}
+        <div className="panel-title">
+          <b>Story #{chat.num}</b>
+          {words > 0 && <span className="muted word-count">{words.toLocaleString()} words</span>}
+        </div>
         <span className="spacer" />
         <button className="small" onClick={() => ui.openCompile(true)} title="Turn the story into a clean manuscript: copy it, or save as Word, Markdown or text">Export</button>
         <button className="small" onClick={() => ui.openContext(true)} title="See exactly what gets sent to the model, in order">View context</button>

@@ -111,7 +111,8 @@ async function acceptNow(id: string, edited?: string) {
       break;
     case 'codex-add': {
       const bid = await bookId(chat, t.bookId);
-      const b = get().codex.find((b) => b.id === bid)!;
+      const b = get().codex.find((b) => b.id === bid);
+      if (!b) return fail(x, 'that Codex book no longer exists.');
       const folder = t.entry.folder ? matchFolder(b, t.entry.folder) : '';
       const entry: CodexEntry = { ...t.entry, text: after, folder: folder || undefined };
       await putBook(withFolder({ ...b, entries: [...b.entries, entry] }, folder));

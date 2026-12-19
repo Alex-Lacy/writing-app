@@ -12,7 +12,7 @@ console.log('start width', await w());
 const h = await p.locator('.panel-resize').boundingBox();
 await p.mouse.move(h.x + 3, h.y + 300); await p.mouse.down(); await p.mouse.move(h.x - 220, h.y + 300, { steps: 5 }); await p.mouse.up();
 console.log('after drag', await w());
-await p.reload(); await p.waitForSelector('.modal'); await p.locator('.modal-head .icon').click(); await p.locator('.panel-btn').click(); await p.locator('.panel-tabs button:has-text("Helper")').click();
+await p.reload(); await p.waitForSelector('.modal'); await p.locator('.modal-head .icon').click(); if (!(await p.locator('.panel-tabs').count())) await p.locator('.panel-btn').click(); await p.locator('.panel-tabs button:has-text("Helper")').click();
 console.log('after reload', await w());
 await p.locator('.panel-wide').click();
 console.log('wide', await w());

@@ -10,6 +10,7 @@ import { deleteSharedBook, newSharedBook, putBook } from '../store/codexStore';
 import { currentChat, saveSettings, ui, useStore } from '../store/store';
 import type { CodexBook, HelperDef, StyleModule } from '../types';
 import { CodexEditor } from './panel/CodexEditor';
+import { Scrim } from './Scrim';
 
 type Tab = 'codex' | 'styles' | 'notes' | 'helpers';
 
@@ -18,7 +19,7 @@ export function LibraryModal() {
   const [tab, setTab] = useState<Tab>('codex');
   const close = () => ui.openLibrary(false);
   return (
-    <div className="modal-scrim" onClick={close}>
+    <Scrim close={close}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <h2>Library</h2>
@@ -36,7 +37,7 @@ export function LibraryModal() {
           {tab === 'helpers' && <Helpers />}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }
 
@@ -133,7 +134,7 @@ function Styles() {
           { role: 'user', content: m.text },
         ],
       });
-      setDraft((d) => (d && d.id === m.id ? { ...d, reminder: res.text.replace(/^["\[]|["\]]$/g, '').trim() } : d));
+      setDraft((d) => (d && d.id === m.id ? { ...d, reminder: res.text.replace(/^["[]|["\]]$/g, '').trim() } : d));
     } catch (e) {
       useStore.setState({ error: `Couldn't write the reminder: ${(e as Error).message}` });
     } finally {

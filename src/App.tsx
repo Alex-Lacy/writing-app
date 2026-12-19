@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ChatView } from './components/ChatView';
 import { ContextModal } from './components/ContextModal';
 import { HelperWindow } from './components/HelperWindow';
@@ -34,7 +34,11 @@ export default function App() {
   const retconOpen = useStore((s) => s.retconOpen);
   const theme = useStore((s) => s.settings.theme);
 
-  useEffect(() => { void init(); }, []);
+  // Storage that won't open (private browsing, a full disk, a blocked upgrade) must not leave
+  // "Loading…" on screen for ever with no word on why.
+  const [failed, setFailed] = useState<string>();
+  const start = (again = false) => void init(again).catch((e: Error) => setFailed(e?.message || String(e)));
+  useEffect(() => start(), []);
   // Work cut short by closing the app: Codex extraction results, and a catch-up to continue.
   useEffect(() => {
     if (!ready) return;
@@ -68,6 +72,16 @@ export default function App() {
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, []);
+  if (!ready && failed)
+    return (
+      <div className="fatal" role="alert">
+        <h2>Couldn't open your stories</h2>
+        <p>Writing Studio couldn't open its storage in this browser, so it can't show your stories. Nothing has been deleted.</p>
+        <p className="muted">This usually means the browser is in private mode, the device is out of space, or another tab is running an older version of the app (close the other tabs).</p>
+        <p className="muted small">The browser said: {failed}</p>
+        <div className="row"><button className="primary" onClick={() => { setFailed(undefined); start(true); }}>Try again</button></div>
+      </div>
+    );
   if (!ready) return <div className="loading">Loading…</div>;
   return (
     <div className={`app${focus ? ' focus' : ''}${settings.sidebarHidden ? ' no-sidebar' : ''}`}>

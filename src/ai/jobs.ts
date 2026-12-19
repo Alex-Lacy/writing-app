@@ -101,9 +101,26 @@ let storyWaiting = false;
 /** Jobs that can be stopped for the story and simply run again after a later reply. */
 const BACKGROUND: Job[] = ['updates', 'summary', 'filter'];
 
-async function waitForStoryReply() {
-  while (useStore.getState().streamingId || storyWaiting) await new Promise((r) => setTimeout(r, 300));
+/** Waits for the story reply to finish, or for the job to be stopped (the caller checks which). */
+async function waitForStoryReply(signal?: AbortSignal) {
+  while ((useStore.getState().streamingId || storyWaiting) && !signal?.aborted) await sleep(300, signal);
 }
+
+/** A pause that ends early when `signal` aborts. */
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((res) => {
+    if (signal?.aborted) return res();
+    const done = () => {
+      clearTimeout(t);
+      signal?.removeEventListener('abort', done);
+      res();
+    };
+    const t = setTimeout(done, ms);
+    signal?.addEventListener('abort', done);
+  });
+}
+
+const stopped = (why = 'Stopped') => new DOMException(why, 'AbortError');
 
 /**
  * Called before a story reply. Plans like Featherless's allow one large-model request at a time,
@@ -188,21 +205,39 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
   // Listed (and stoppable) from the moment it's asked for, while it waits its turn too.
   const id = Math.random().toString(36).slice(2);
   const abort = new AbortController();
-  o.signal?.addEventListener('abort', () => abort.abort());
+  if (o.signal?.aborted) abort.abort();
+  else o.signal?.addEventListener('abort', () => abort.abort());
   stoppers.set(id, abort);
   useStore.setState({ jobs: [...useStore.getState().jobs, { id, label: o.label }] });
+  const unlist = () => {
+    stoppers.delete(id);
+    if (useStore.getState().jobs.some((j) => j.id === id)) useStore.setState({ jobs: useStore.getState().jobs.filter((j) => j.id !== id) });
+  };
+  // Stopped while still waiting its turn: it ends at once (and leaves the status line), not when
+  // the reply or job ahead of it finishes.
+  let begun = false;
+  const stoppedEarly = new Promise<never>((_, rej) => {
+    const early = () => {
+      if (begun) return;
+      unlist();
+      rej(stopped('Stopped before it started'));
+    };
+    if (abort.signal.aborted) early();
+    else abort.signal.addEventListener('abort', early);
+  });
+  stoppedEarly.catch(() => undefined);
   const run = async (): Promise<JobResult> => {
     try {
-      await waitForStoryReply();
-      if (abort.signal.aborted) throw new DOMException('Stopped before it started', 'AbortError');
+      if (!abort.signal.aborted) await waitForStoryReply(abort.signal);
+      if (abort.signal.aborted) throw stopped('Stopped before it started');
+      begun = true;
       const m = jobModel(o.job, o.chat, { key: o.modelKey });
       if (!m) throw new Error('Pick a model first (Settings, then Models).');
       running = { job: o.job, abort, watched: o.watched };
       return await stream(m);
     } finally {
       running = undefined;
-      stoppers.delete(id);
-      useStore.setState({ jobs: useStore.getState().jobs.filter((j) => j.id !== id) });
+      unlist();
     }
   };
   const stream = async (m: JobModel): Promise<JobResult> => {
@@ -228,6 +263,7 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
         }, ms);
       };
       for (;;) {
+        if (abort.signal.aborted) throw Object.assign(stopped(), { partial: { text, reasoning } });
         const step = new AbortController();
         const cut = () => step.abort();
         abort.signal.addEventListener('abort', cut);
@@ -281,8 +317,10 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
           if (!busy || text || attempt >= RETRY_WAITS.length || abort.signal.aborted) throw keep(e);
           running = undefined;
           o.onProgress?.({ phase: 'busy', reasoning: reasoning.length });
-          await new Promise((r) => setTimeout(r, RETRY_WAITS[attempt++]));
-          await waitForStoryReply();
+          await sleep(RETRY_WAITS[attempt++], abort.signal);
+          await waitForStoryReply(abort.signal);
+          // Stopped while it waited to try again: don't send the request after all.
+          if (abort.signal.aborted) throw keep(stopped());
           running = { job: o.job, abort, watched: o.watched };
         } finally {
           abort.signal.removeEventListener('abort', cut);
@@ -290,9 +328,9 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
       }
     }
   };
-  const p = chain.then(run, run);
-  chain = p.catch(() => undefined);
-  return p;
+  const ran = chain.then(run, run);
+  chain = ran.catch(() => undefined);
+  return Promise.race([ran, stoppedEarly]);
 }
 
 /** Pulls the first JSON value out of a model reply (fenced or bare). */
@@ -313,5 +351,42 @@ export function parseJson<T>(text: string): T | undefined {
       /* try the next */
     }
   }
+  // Words around the JSON got in the way ("See [1] below: {…}", or a remark after it that has a
+  // bracket of its own): take the largest value that starts at a bracket and closes properly.
+  let best: { value: T; size: number } | undefined;
+  for (const c of candidates) {
+    if (!c) continue;
+    for (let i = c.search(/[[{]/); i >= 0 && i < c.length; ) {
+      const end = balancedEnd(c, i);
+      if (end > i) {
+        try {
+          const value = JSON.parse(c.slice(i, end + 1)) as T;
+          if (!best || end - i > best.size) best = { value, size: end - i };
+          i = end + 1;
+        } catch {
+          i++;
+        }
+      } else i++;
+      const next = c.slice(i).search(/[[{]/);
+      i = next < 0 ? -1 : i + next;
+    }
+    if (best) return best.value;
+  }
   return undefined;
+}
+
+/** Index of the bracket that closes the one at `start` (strings skipped), or -1. */
+function balancedEnd(s: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < s.length; i++) {
+    const ch = s[i];
+    if (inString) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === '{' || ch === '[') depth++;
+    else if ((ch === '}' || ch === ']') && --depth === 0) return i;
+  }
+  return -1;
 }

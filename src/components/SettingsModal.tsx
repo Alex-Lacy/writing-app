@@ -1,6 +1,6 @@
 import { NumberInput } from './NumberInput';
 import { useEffect, useMemo, useState } from 'react';
-import { repo } from '../db/db';
+import { downloadBackup, repo } from '../db/db';
 import { uid } from '../lib/id';
 import { friendlyError, listModelsPage, PAGE_SIZE, type RemoteModel } from '../providers/openai';
 import { guessThinking, recommendedFor, type RecommendedModel } from '../providers/recommended';
@@ -13,6 +13,7 @@ import {
   type SettingsTab, currentChat, deleteModel, deletePreset, deleteProvider, init, modelLabel, saveSettings, ui, upsertModel, upsertPreset, upsertProvider, useStore,
 } from '../store/store';
 import type { ProviderConfig } from '../types';
+import { Scrim } from './Scrim';
 
 type Tab = SettingsTab;
 
@@ -20,7 +21,7 @@ export function SettingsModal() {
   const tab = useStore((s) => s.settingsTab);
   const setTab = ui.setSettingsTab;
   return (
-    <div className="modal-scrim" onClick={() => ui.openSettings(false)}>
+    <Scrim close={() => ui.openSettings(false)}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <h2>Settings</h2>
@@ -39,7 +40,7 @@ export function SettingsModal() {
           {tab === 'data' && <Data />}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }
 
@@ -376,13 +377,11 @@ function StorageStatus() {
 function Data() {
   const [msg, setMsg] = useState('');
   const exportAll = async () => {
-    const data = await repo.exportAll();
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `writing-studio-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    try {
+      await downloadBackup();
+    } catch (e) {
+      setMsg(`✗ Couldn't make the backup: ${(e as Error).message}`);
+    }
   };
   const importAll = async (f: File) => {
     try {

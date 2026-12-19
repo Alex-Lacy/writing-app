@@ -17,6 +17,8 @@ Set `CHROME` to your Chrome or Chromium binary if it isn't `/usr/bin/google-chro
 - `mobile.mjs`: phone layout screenshots
 - `stall.mjs`: a reply that goes silent with the app in front is picked up after two minutes (takes about two and a half)
 - `background.mjs`: a reply whose connection is cut or left hanging (phone switching apps) picks up where it stopped; folding the message box on phones
+- `cutshort.mjs`: windows stay open when a text selection ends outside them, Escape closes them; a reply whose stream closes early is marked and Continue picks it up
+- `readfold.mjs`: on a phone, scrolling through the story folds the message box away, the end of the story or ✎ brings it back, and a box with words in it stays
 - `offline.mjs`: first launch offline (needs `npx vite preview --port 4173 --host localhost` on a build)
 - `update.mjs`: the "new version available" banner appears after a rebuild, and tapping it reloads into the new version with drafts kept (needs `vite preview` like `offline.mjs`)
 - `capture.mjs`: records the exact requests each side job sends (start the mock with `STORY_FILE=<a story>.txt`

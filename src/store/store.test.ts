@@ -13,7 +13,7 @@ vi.mock('../providers/openai', async (orig) => ({
   },
 }));
 
-const { findModel, modelFor, undoDelete, deleteMessage, deleteFrom, useStore, newChat, send, continueReply, deleteChat, selectChat, updateChat, SAVE_EVERY_MS, withAttachments, insertMessage, duplicateChat } = await import('./store');
+const { findModel, modelFor, undoDelete, deleteMessage, deleteFrom, deleteSwipe, editMessage, regenerate, init, stop, useStore, newChat, send, continueReply, deleteChat, selectChat, updateChat, SAVE_EVERY_MS, withAttachments, insertMessage, duplicateChat } = await import('./store');
 const { repo } = await import('../db/db');
 
 const words = (text: string): (() => AsyncGenerator<StreamEvent>) => async function* () {
@@ -92,7 +92,8 @@ describe('chat switching and deleting while a reply streams', () => {
     const done = send('Hi');
     await flush();
     s.tick();
-    await flush();
+    // The reply must be under way before the delete, or there is nothing to stop.
+    await vi.waitFor(() => expect(useStore.getState().streamingId).toBeTruthy());
     await deleteChat(chatId);
     s.tick();
     await done;
@@ -201,5 +202,118 @@ describe('deleting', () => {
     expect(useStore.getState().messages.map((m) => m.id)).toEqual(ids);
     const { repo } = await import('../db/db');
     expect((await repo.messages(useStore.getState().currentChatId!)).length).toBe(3);
+  });
+});
+
+describe('reloading and switching stories', () => {
+  it('a reload after a sync or restore leaves a reply that is being written running, on the same story', async () => {
+    const first = useStore.getState().currentChatId!;
+    await insertMessage('user', 'Earlier story.');
+    // A newer story, so the reloaded list would put it first.
+    await newChat();
+    await selectChat(first);
+    const s = slow();
+    feed = s.gen;
+    const done = send('Hi');
+    await vi.waitFor(() => expect(useStore.getState().streamingId).toBeTruthy());
+    s.tick();
+    await flush();
+    const id = useStore.getState().streamingId!;
+    await init(true);
+    expect(useStore.getState().currentChatId).toBe(first);
+    expect(useStore.getState().streamingId).toBe(id);
+    // The copy on screen is the live one, not the older one in storage.
+    expect(useStore.getState().messages.find((m) => m.id === id)?.swipes[0].content).toContain('word');
+    s.tick();
+    await vi.waitFor(() => expect(useStore.getState().messages.find((m) => m.id === id)?.swipes[0].content).toBe('word word '));
+    stop();
+    s.tick();
+    await done;
+    expect((await repo.messages(first)).at(-1)?.swipes[0].content).toBe('word word ');
+  });
+
+  it('the story picked last is the one shown, even when an earlier pick finishes loading later', async () => {
+    const a = useStore.getState().currentChatId!;
+    await insertMessage('user', 'In A.');
+    const b = (await newChat()).id;
+    await insertMessage('user', 'In B.');
+    await newChat();
+    // A's messages take longer to load than B's.
+    const real = repo.messages;
+    const spy = vi.spyOn(repo, 'messages').mockImplementation(async (id: string) => {
+      if (id === a) await new Promise((r) => setTimeout(r, 30));
+      return real(id);
+    });
+    try {
+      const pa = selectChat(a);
+      const pb = selectChat(b);
+      await Promise.all([pa, pb]);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(useStore.getState().currentChatId).toBe(b);
+    expect(useStore.getState().messages.map((m) => m.swipes[0].content)).toEqual(['In B.']);
+  });
+
+  it('going back to the open story cancels a pick that is still loading', async () => {
+    const a = useStore.getState().currentChatId!;
+    const b = (await newChat()).id;
+    await selectChat(a);
+    const real = repo.messages;
+    const spy = vi.spyOn(repo, 'messages').mockImplementation(async (id: string) => {
+      await new Promise((r) => setTimeout(r, 30));
+      return real(id);
+    });
+    try {
+      const pb = selectChat(b);
+      await selectChat(a);
+      await pb;
+    } finally {
+      spy.mockRestore();
+    }
+    expect(useStore.getState().currentChatId).toBe(a);
+  });
+
+  it('starting a new story stops the reply being written into the old one', async () => {
+    const s = slow();
+    feed = s.gen;
+    const done = send('Hi');
+    await vi.waitFor(() => expect(useStore.getState().streamingId).toBeTruthy());
+    await newChat();
+    s.tick();
+    await done;
+    expect(useStore.getState().streamingId).toBeUndefined();
+  });
+});
+
+describe('undoing a delete after more changes', () => {
+  it('a deleted version goes back into the message as it is now, keeping a version made since', async () => {
+    feed = words('First version.');
+    await send('Write.');
+    const id = useStore.getState().messages.at(-1)!.id;
+    feed = words('Second version.');
+    await regenerate(id);
+    await vi.waitFor(() => expect(useStore.getState().streamingId).toBeUndefined());
+    expect(useStore.getState().messages.at(-1)!.swipes.map((x) => x.content)).toEqual(['First version.', 'Second version.']);
+    await deleteSwipe(id); // deletes "Second version."
+    feed = words('Third version.');
+    await regenerate(id);
+    await vi.waitFor(() => expect(useStore.getState().streamingId).toBeUndefined());
+    await editMessage(id, 'Third version, edited.');
+    await undoDelete();
+    const m = useStore.getState().messages.at(-1)!;
+    expect(m.swipes.map((x) => x.content)).toEqual(['First version.', 'Second version.', 'Third version, edited.']);
+    expect(m.activeSwipe).toBe(1);
+    expect((await repo.get('messages', id))?.swipes).toHaveLength(3);
+  });
+
+  it('a new message ends the chance to undo, so old messages never land out of order', async () => {
+    for (const t of ['One.', 'Two.']) await insertMessage('assistant', t);
+    await deleteMessage(useStore.getState().messages[1].id);
+    expect(useStore.getState().lastDeleted).toBeTruthy();
+    await insertMessage('user', 'Three.');
+    expect(useStore.getState().lastDeleted).toBeUndefined();
+    await undoDelete();
+    expect(useStore.getState().messages.map((m) => m.swipes[0].content)).toEqual(['One.', 'Three.']);
   });
 });

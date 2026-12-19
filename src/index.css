@@ -56,6 +56,9 @@ button.wide { width: 100%; }
 fieldset { border: none; padding: 0; margin: 0; }
 fieldset.dim { opacity: .5; }
 .loading { display: grid; place-items: center; height: 100%; color: var(--muted); }
+/* Start-up failed, or a screen couldn't be drawn: say so, with a way out. */
+.fatal { max-width: 560px; margin: 0 auto; padding: 12vh 20px 20px; }
+.fatal pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
 
 /* layout */
 .app { display: flex; height: 100dvh; overflow: hidden; }
@@ -228,6 +231,10 @@ button.stop { background: var(--danger); color: #fff; border-color: var(--danger
 .cx-part pre { margin: 0; white-space: pre-wrap; font: 13px/1.5 var(--sans); max-height: none; }
 @media (max-width: 860px) { .cx-modal { width: 100vw; max-height: 100dvh; border-radius: 0; } }
 .panel-head { gap: 8px; }
+/* The story's number over its word count, so the buttons beside them always fit the panel. */
+.panel-title { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; white-space: nowrap; padding-left: 4px; }
+.panel-title .word-count { margin-left: 0; overflow: hidden; text-overflow: ellipsis; }
+.panel-head button { flex-shrink: 0; }
 .wt-block { border: 1px solid var(--line); border-left: 4px solid var(--c); border-radius: 8px; padding: 8px 10px; margin: 10px 0; background: var(--bg); }
 .wt-head { display: flex; gap: 8px; align-items: baseline; }
 .wt-head b { color: var(--c); }

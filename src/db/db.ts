@@ -60,18 +60,39 @@ export const DB_VERSION = MIGRATIONS.length;
 
 /** Opens (and upgrades) a database. `steps` is only overridden by tests. */
 export function openStudioDB(name = 'writing-studio', steps: Migration[] = MIGRATIONS) {
-  return openDB<StudioDB>(name, steps.length, {
+  const opened = openDB<StudioDB>(name, steps.length, {
     upgrade(d, oldVersion, _newVersion, tx) {
       for (let v = oldVersion; v < steps.length; v++) steps[v](d, tx);
     },
+    // A newer version of the app, open in another tab, needs to upgrade the storage and can't
+    // while this tab holds it: let go and reload into the new version (drafts are saved as typed).
+    blocking() {
+      void opened.then((d) => d.close());
+      if (typeof location !== 'undefined') location.reload();
+    },
   });
+  return opened;
 }
 
 let dbp: Promise<IDBPDatabase<StudioDB>> | null = null;
 
 export function db() {
-  dbp ??= openStudioDB();
+  // A failed open isn't kept: the next call tries again (Try again on the start-up error screen).
+  dbp ??= openStudioDB().catch((e) => {
+    dbp = null;
+    throw e;
+  });
   return dbp;
+}
+
+/** Saves everything on this device as one backup file (API keys left out). */
+export async function downloadBackup() {
+  const blob = new Blob([JSON.stringify(await repo.exportAll(), null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `writing-studio-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
 }
 
 export const repo = {

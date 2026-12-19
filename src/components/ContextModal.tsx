@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Part } from '../context/build';
 import { previewFor, contextLimitFor, currentChat, replyReserve, sendMaxTokens, ui, useStore } from '../store/store';
+import { Scrim } from './Scrim';
 
 // How each message is sent. The legend and chips name the content; this names the role.
 const ROLE_LABEL = { system: 'sent as system instructions', user: 'sent as your turn', assistant: 'sent as the AI\'s turn' } as const;
@@ -41,7 +42,7 @@ export function ContextModal() {
   const close = () => ui.openContext(false);
 
   return (
-    <div className="modal-scrim" onClick={close}>
+    <Scrim close={close}>
       <div className="modal cx-modal" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <h2>Context {streaming ? 'being sent now' : 'for the next reply'}</h2>
@@ -106,6 +107,6 @@ export function ContextModal() {
           </p>
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

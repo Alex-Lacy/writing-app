@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { friendlyError, joinTurns, type WireMessage } from './openai';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CUT_SHORT, friendlyError, joinTurns, streamChat, type StreamEvent, type WireMessage } from './openai';
 
 describe('strict-turn models', () => {
   it('joins back-to-back messages from the same side, never the system prompt', () => {
@@ -16,5 +16,49 @@ describe('strict-turn models', () => {
   it('points to the setting when the provider asks for alternating turns', () => {
     const e = Object.assign(new Error('Conversation roles must alternate user/assistant/user/assistant'), { status: 400 });
     expect(friendlyError(e)).toMatch(/Join back-to-back messages/);
+  });
+});
+
+const provider = { id: 'p', name: 'Test', baseUrl: 'http://localhost/v1', apiKey: 'k', contextLimit: 32768 };
+
+/** A fake server answering with these stream lines, then closing the connection. */
+function serve(lines: string[], init: ResponseInit = { status: 200, headers: { 'content-type': 'text/event-stream' } }) {
+  vi.stubGlobal('fetch', async () => new Response(lines.join(''), init));
+}
+async function read(): Promise<StreamEvent[]> {
+  const out: StreamEvent[] = [];
+  for await (const ev of streamChat(provider, 'm', [{ role: 'user', content: 'Hi' }], { maxTokens: 100 })) out.push(ev);
+  return out;
+}
+const chunk = (delta: object, finish?: string) => `data: ${JSON.stringify({ choices: [{ delta, ...(finish ? { finish_reason: finish } : {}) }] })}\n\n`;
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('streamChat', () => {
+  it('reads a reply the server finished', async () => {
+    serve([chunk({ content: 'Rain ' }), chunk({ content: 'fell.' }), chunk({}, 'stop'), 'data: [DONE]\n\n']);
+    const evs = await read();
+    expect(evs.filter((e) => e.type === 'content').map((e) => (e as { text: string }).text).join('')).toBe('Rain fell.');
+    expect(evs.at(-1)).toMatchObject({ type: 'done', finishReason: 'stop' });
+  });
+
+  it('says so when the connection closes before the server finished the reply', async () => {
+    serve([chunk({ content: 'Rain fell on the' })]);
+    expect((await read()).at(-1)).toMatchObject({ type: 'done', finishReason: CUT_SHORT });
+    // Nothing at all before it closed counts the same way.
+    serve([]);
+    expect((await read()).at(-1)).toMatchObject({ type: 'done', finishReason: CUT_SHORT });
+  });
+
+  it('takes a closing [DONE] with no finish reason as finished', async () => {
+    serve([chunk({ content: 'Rain fell.' }), 'data: [DONE]\n\n']);
+    expect((await read()).at(-1)).toEqual({ type: 'done', finishReason: undefined, usage: undefined });
+  });
+
+  it('reads an error given as plain text or as an object', async () => {
+    serve([JSON.stringify({ error: 'Model is loading' })], { status: 503, headers: { 'content-type': 'application/json' } });
+    await expect(read()).rejects.toMatchObject({ message: 'Model is loading', status: 503 });
+    serve([JSON.stringify({ error: { message: 'Bad key' } })], { status: 401, headers: { 'content-type': 'application/json' } });
+    await expect(read()).rejects.toMatchObject({ message: 'Bad key', status: 401 });
   });
 });

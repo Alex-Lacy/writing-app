@@ -239,6 +239,13 @@ http.createServer(async (req, res) => {
     if (String(last.content).includes('DROPME')) return res.socket.destroy();
     return;
   }
+  // CUTSHORT in the last message: the connection closes cleanly partway, with no finish reason and
+  // no [DONE], the way a proxy or a restarting server ends a stream.
+  if (String(last.content).includes('CUTSHORT') && last.role === 'user') {
+    res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'The rain kept falling on the' } }] })}\n\n`);
+    return res.end();
+  }
   if (String(last.content).includes('LONG')) {
     res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'A story that was cut' } }] })}\n\n`);
