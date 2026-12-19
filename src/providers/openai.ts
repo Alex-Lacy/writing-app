@@ -30,6 +30,12 @@ export type StreamEvent =
   | { type: 'moved'; to: 'reasoning' | 'content'; text: string }
   | { type: 'done'; finishReason?: string; usage?: { prompt_tokens?: number; completion_tokens?: number } };
 
+/**
+ * Our own finish reason for a stream that just stopped: the connection closed without the server
+ * saying it had finished (no finish_reason and no closing [DONE] line), so the reply is cut short.
+ */
+export const CUT_SHORT = 'interrupted';
+
 export class ProviderError extends Error {
   status?: number;
   constructor(message: string, status?: number) {
@@ -52,7 +58,7 @@ async function errorFrom(res: Response): Promise<ProviderError> {
     const t = await res.text();
     try {
       const j = JSON.parse(t);
-      msg = j.error?.message ?? j.message ?? j.detail ?? t ?? msg;
+      msg = (typeof j.error === 'string' ? j.error : j.error?.message) ?? j.message ?? j.detail ?? t ?? msg;
       if (typeof msg !== 'string') msg = JSON.stringify(msg);
     } catch {
       if (t) msg = `${res.status}: ${t.slice(0, 500)}`;
@@ -199,7 +205,7 @@ export async function* streamChat(
     } catch {
       return;
     }
-    if (j.error) throw new ProviderError(j.error.message ?? JSON.stringify(j.error));
+    if (j.error) throw new ProviderError(typeof j.error === 'string' ? j.error : (j.error.message ?? JSON.stringify(j.error)));
     if (j.usage) usage = j.usage;
     const ch = j.choices?.[0];
     if (!ch) return;
@@ -214,25 +220,37 @@ export async function* streamChat(
     if (c) yield* emit(split.push(c));
   };
 
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += value;
-    let nl: number;
-    while ((nl = buf.indexOf('\n')) !== -1) {
-      const line = buf.slice(0, nl).replace(/\r$/, '');
-      buf = buf.slice(nl + 1);
-      if (!line.startsWith('data:')) continue;
-      const data = line.slice(5).trim();
-      if (data === '[DONE]') continue;
-      yield* handle(data);
+  let sawEnd = false;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += value;
+      let nl: number;
+      while ((nl = buf.indexOf('\n')) !== -1) {
+        const line = buf.slice(0, nl).replace(/\r$/, '');
+        buf = buf.slice(nl + 1);
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (data === '[DONE]') {
+          sawEnd = true;
+          continue;
+        }
+        yield* handle(data);
+      }
     }
-  }
-  if (buf.startsWith('data:')) {
-    const data = buf.slice(5).trim();
-    if (data && data !== '[DONE]') yield* handle(data);
+    if (buf.startsWith('data:')) {
+      const data = buf.slice(5).trim();
+      if (data === '[DONE]') sawEnd = true;
+      else if (data) yield* handle(data);
+    }
+  } finally {
+    // Stopped or failed partway (or the caller stopped reading): let go of the connection.
+    void reader.cancel().catch(() => {});
   }
   yield* emit(split.flush());
+  // The connection closed with no word from the server that the reply was finished.
+  if (!finishReason && !sawEnd) finishReason = CUT_SHORT;
   yield { type: 'done', finishReason, usage };
 }
 

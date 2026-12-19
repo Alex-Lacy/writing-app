@@ -44,7 +44,20 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
     if (andRegen) await regenerate(m.id);
   };
   const copy = async () => {
-    await navigator.clipboard.writeText(sw.content);
+    try {
+      await navigator.clipboard.writeText(sw.content);
+    } catch {
+      // No clipboard access (an older browser, or the page isn't allowed): the old way still works.
+      const ta = document.createElement('textarea');
+      ta.value = sw.content;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      if (!ok) return useStore.setState({ error: 'Couldn’t copy: the browser didn’t allow it. Select the text and copy it by hand.' });
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 1200);
   };

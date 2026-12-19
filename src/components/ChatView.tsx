@@ -35,7 +35,7 @@ export function ChatView() {
             {helperOpen && chat ? (
               <p>Describe your story to the Helper on the right, then accept its suggestions. Or just start writing below.</p>
             ) : (
-              <p>{hasModel ? 'Just start writing below.' : 'Pick a model up top, then start writing.'} For a guided setup, use <b>+ New story</b> or the Helper in the Story panel (▤).</p>
+              <p>{hasModel ? 'Just start writing below, or press Send with the box empty to let the AI begin.' : 'Pick a model up top, then start writing.'} For a guided setup, use <b>+ New story</b> or the Helper in the Story panel (▤).</p>
             )}
             {!chat && location.protocol === 'https:' && !matchMedia('(display-mode: standalone)').matches && (
               <p className="muted small">

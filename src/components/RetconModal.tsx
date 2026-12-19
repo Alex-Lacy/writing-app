@@ -5,6 +5,7 @@ import { currentChat, saveSettings, ui, useStore } from '../store/store';
 import { SuggestionCard } from './panel/SuggestionCard';
 import { unreject } from '../store/suggestions';
 import { useDraft } from './useDraft';
+import { Scrim } from './Scrim';
 
 const COUNTS = [5, 10, 20, 0];
 
@@ -37,7 +38,7 @@ export function RetconModal() {
     return i < 0 ? '' : `Message ${i + 1}`;
   };
   return (
-    <div className="modal-scrim" onClick={close}>
+    <Scrim close={close}>
       <div className="modal retcon-modal" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <h2>Retcon</h2>
@@ -93,6 +94,6 @@ export function RetconModal() {
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

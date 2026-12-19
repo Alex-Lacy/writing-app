@@ -20,7 +20,7 @@ await p.locator('.modal-head .icon').click();
 // New story -> helper
 await p.getByRole('button', { name: '+ New story' }).click();
 await p.waitForTimeout(800); await p.screenshot({ path: '/tmp/p2-dbg.png' }); console.log('errs', errs.map(e=>e.slice(0,300))); await p.waitForSelector('.helper');
-console.log('helper select:', await p.locator('.helper select').inputValue());
+console.log('helper select:', await p.locator('.helper select').first().inputValue());
 await p.locator('.helper-input textarea').fill('A noir detective story in a port city');
 await p.keyboard.press('Enter');
 await p.waitForSelector('.helper .sg-card');

@@ -4,6 +4,7 @@ import { cleanCode, connect, connectPaired, knock, knockAnswered, newCode, PIPE_
 import { forgetPair, guestServe, hostApply, hostCancel, hostReview, lastSnapshotAt, listPairs, me, onPairsChanged, savePair, undoLastSync, type Choice, type Pair } from '../sync/session';
 import { useIncoming } from '../sync/incoming';
 import { saveSettings, ui, useStore } from '../store/store';
+import { Scrim } from './Scrim';
 
 type Review = Awaited<ReturnType<typeof hostReview>>;
 type Stage =
@@ -225,7 +226,7 @@ export function SyncModal() {
   );
 
   return (
-    <div className="modal-scrim" onClick={close}>
+    <Scrim close={close}>
       <div className="modal sync" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <h2>Sync with another device</h2>
@@ -317,7 +318,7 @@ export function SyncModal() {
           )}
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }
 

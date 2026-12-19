@@ -3,7 +3,13 @@ import { useCallback, useState } from 'react';
 // Unsent text, kept per box (story, Helper) and per story, so switching tabs, closing the panel,
 // changing story or reloading doesn't lose it. Stored in this browser only.
 const KEY = (k: string) => `draft:${k}`;
-const read = (k?: string) => (k ? localStorage.getItem(KEY(k)) ?? '' : '');
+function read(k?: string) {
+  try {
+    return k ? localStorage.getItem(KEY(k)) ?? '' : '';
+  } catch {
+    return ''; // storage blocked: no drafts, but the box still works
+  }
+}
 function write(k: string | undefined, t: string) {
   if (!k) return;
   try {

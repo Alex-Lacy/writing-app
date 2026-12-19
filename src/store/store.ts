@@ -41,7 +41,7 @@ interface State {
   streamingId?: string;
   error?: string;
   /** The last delete of messages or a version, for Undo (until the next one, or a story switch). */
-  lastDeleted?: { chatId: string; label: string; messages: Message[] };
+  lastDeleted?: { chatId: string; label: string; messages: Message[]; /** A deleted version: put back into its message as it is now. */ version?: { messageId: string; index: number; swipe: Swipe } };
   sidebarOpen: boolean;
   panel: Panel;
   settingsOpen: boolean;
@@ -214,8 +214,11 @@ async function doInit() {
     return c && b.name !== `${c.title} (story)` ? { ...b, name: `${c.title} (story)` } : b;
   });
   set({ ready: true, settings: s, providers: provs, models, presets, codex: books, chats: sortChats(allChats), settingsOpen: !provs.some((p) => p.apiKey) });
-  const first = sortChats(allChats)[0];
-  if (first) await selectChat(first.id, true);
+  // A reload (after a sync, an Undo or a restore) stays on the story that was open, if it's still there.
+  const sorted = sortChats(allChats);
+  const open = sorted.find((c) => c.id === get().currentChatId) ?? sorted[0];
+  if (open) await selectChat(open.id, true);
+  else set({ currentChatId: undefined, messages: [], suggestions: [], helperThreads: [] });
 }
 
 export async function saveSettings(patch: Partial<AppSettings>) {
@@ -259,6 +262,8 @@ export async function deletePreset(id: string) {
 // ---------- chats ----------
 
 export async function newChat(): Promise<Chat> {
+  // Leaving a story stops the reply being written into it, the same as picking another story.
+  if (get().streamingId) stop();
   const s = get().settings;
   const cur = currentChat();
   const chat: Chat = {
@@ -276,7 +281,8 @@ export async function newChat(): Promise<Chat> {
     updatesEvery: s.defaultUpdatesEvery ?? DEFAULT_UPDATES_EVERY,
   };
   await repo.put('chats', chat);
-  set({ chats: sortChats([chat, ...get().chats]), currentChatId: chat.id, messages: [], suggestions: [], helperThreads: [], sidebarOpen: false, lastContext: undefined });
+  selecting = undefined; // a story still loading must not replace the new one
+  set({ chats: sortChats([chat, ...get().chats]), currentChatId: chat.id, messages: [], suggestions: [], helperThreads: [], sidebarOpen: false, lastContext: undefined, lastDeleted: undefined });
   return chat;
 }
 
@@ -293,15 +299,27 @@ async function takeChatNum() {
   return n;
 }
 
+/** The newest selectChat call; an older one that finishes loading later must not replace it. */
+let selecting: symbol | undefined;
+
 export async function selectChat(id: string, reload = false) {
   // Tapping the chat you're already in just closes the sidebar; it must not stop a reply.
   if (id === get().currentChatId && !reload) {
+    selecting = undefined; // going back to this story cancels another one that is still loading
     set({ sidebarOpen: false });
     return;
   }
-  if (get().streamingId) stop();
-  const [messages, suggestions, helperThreads] = await Promise.all([repo.messages(id), repo.byChat('suggestions', id), repo.byChat('helperThreads', id)]);
-  set({ currentChatId: id, messages, suggestions, helperThreads, sidebarOpen: false, error: undefined, lastContext: undefined, lastDeleted: undefined });
+  // Reloading the story a reply is being written into (a sync or restore just finished) leaves the reply running.
+  const keepWriting = reload && !!get().streamingId && streamingChatId === id;
+  if (get().streamingId && !keepWriting) stop();
+  const mine = (selecting = Symbol('select'));
+  const [stored, suggestions, helperThreads] = await Promise.all([repo.messages(id), repo.byChat('suggestions', id), repo.byChat('helperThreads', id)]);
+  // Another story was picked while this one loaded: the later pick wins.
+  if (selecting !== mine) return;
+  // Storage is up to SAVE_EVERY_MS behind a reply still streaming: keep the copy on screen.
+  const live = keepWriting ? get().messages.find((m) => m.id === get().streamingId) : undefined;
+  const messages = live ? (stored.some((m) => m.id === live.id) ? stored.map((m) => (m.id === live.id ? live : m)) : [...stored, live]) : stored;
+  set({ currentChatId: id, messages, suggestions, helperThreads, sidebarOpen: false, error: undefined, lastContext: keepWriting ? get().lastContext : undefined, lastDeleted: undefined });
 }
 
 export async function updateChat(patch: Partial<Chat>, id = get().currentChatId) {
@@ -361,7 +379,7 @@ export async function deleteChat(id: string) {
   await repo.deleteChat(id);
   if (get().currentChatId === id) {
     if (chats[0]) await selectChat(chats[0].id);
-    else set({ currentChatId: undefined, messages: [] });
+    else set({ currentChatId: undefined, messages: [], suggestions: [], helperThreads: [], lastContext: undefined, lastDeleted: undefined });
   }
 }
 
@@ -383,7 +401,8 @@ async function appendMessage(role: Message['role'], content: string, attachments
     activeSwipe: 0,
     ...(attachments?.length ? { attachments } : {}),
   };
-  set({ messages: [...list, m] });
+  // Deleted messages can't be put back around a newer one (they would land out of order).
+  set({ messages: [...list, m], lastDeleted: undefined });
   await repo.put('messages', m);
   return m;
 }
@@ -877,8 +896,21 @@ export async function swipe(id: string, dir: -1 | 1) {
 /** Puts back what the last delete took (messages, or a message's deleted version). */
 export async function undoDelete() {
   const d = get().lastDeleted;
-  if (!d) return;
+  // Not while a reply is being written into that message: its versions would shift under the reply.
+  if (!d || (d.version && get().streamingId === d.version.messageId)) return;
   set({ lastDeleted: undefined });
+  if (d.version) {
+    // Back into the message as it is now, so an edit or a new version made since is kept.
+    const v = d.version;
+    const m = get().messages.find((x) => x.id === v.messageId) ?? (await repo.get('messages', v.messageId));
+    if (!m) return;
+    const at = Math.min(v.index, m.swipes.length);
+    const next = { ...m, swipes: [...m.swipes.slice(0, at), v.swipe, ...m.swipes.slice(at)], activeSwipe: at };
+    set({ messages: get().messages.map((x) => (x.id === next.id ? next : x)) });
+    await repo.put('messages', next);
+    await markSummaryStale(next.chatId, next.id);
+    return;
+  }
   for (const m of d.messages) await repo.put('messages', m);
   if (get().currentChatId === d.chatId)
     set({ messages: [...get().messages.filter((x) => !d.messages.some((y) => y.id === x.id)), ...d.messages].sort((a, b) => a.order - b.order) });
@@ -888,7 +920,7 @@ export async function deleteSwipe(id: string) {
   const m = get().messages.find((x) => x.id === id);
   if (!m) return;
   if (m.swipes.length <= 1) return deleteMessage(id);
-  set({ lastDeleted: { chatId: m.chatId, label: 'Version deleted.', messages: [m] } });
+  set({ lastDeleted: { chatId: m.chatId, label: 'Version deleted.', messages: [], version: { messageId: m.id, index: m.activeSwipe, swipe: activeSwipe(m) } } });
   const swipes = m.swipes.filter((_, i) => i !== m.activeSwipe);
   await putMessage({ ...m, swipes, activeSwipe: Math.min(m.activeSwipe, swipes.length - 1) });
   await markSummaryStale(m.chatId, id);

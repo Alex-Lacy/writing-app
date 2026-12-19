@@ -290,3 +290,22 @@ describe('story tags', () => {
     expect(chat().tags).toBeUndefined();
   });
 });
+
+describe('Codex cards and books that changed since', () => {
+  it('a new-entry card for a book deleted since fails with a reason instead of breaking', async () => {
+    const [card] = await addSuggestions(chat().id, [{ source: 'helper', target: { kind: 'codex-add', bookId: 'gone-book', entry: entry({ name: 'Mara' }) }, before: '', after: 'A detective.' }]);
+    await accept(card.id);
+    const now = useStore.getState().suggestions.find((x) => x.id === card.id)!;
+    expect(now.status).toBe('rejected');
+    expect(now.failed).toContain('no longer exists');
+  });
+
+  it("two cards accepted at the same moment share the story's one new book", async () => {
+    const cards = await addSuggestions(chat().id, ['Mara', 'Rell'].map((name) => ({ source: 'helper' as const, target: { kind: 'codex-add' as const, bookId: OWN_BOOK, entry: entry({ id: name, name }) }, before: '', after: `${name}'s entry.` })));
+    await Promise.all(cards.map((c) => accept(c.id)));
+    const own = useStore.getState().codex.filter((b) => b.chatId === chat().id);
+    expect(own).toHaveLength(1);
+    expect(own[0].id).toBe(chat().codexId);
+    expect(own[0].entries.map((e) => e.name).sort()).toEqual(['Mara', 'Rell']);
+  });
+});

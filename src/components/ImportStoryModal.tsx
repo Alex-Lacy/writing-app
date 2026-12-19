@@ -5,6 +5,7 @@ import { clearPrep, continuePrepare, hasCodex, importStory, markedTurns, piecesF
 import { chunkText, readSource } from '../features/extract';
 import { contextLimitFor, currentChat, selectChat, ui, useStore } from '../store/store';
 import { ExtractResults } from './panel/ExtractResults';
+import { Scrim } from './Scrim';
 
 const SIZES = [600, 1000, 1500, 2500];
 
@@ -73,7 +74,7 @@ export function ImportStoryModal() {
   const sumParts = Math.ceil(Math.max(0, total - limit / 2) / 4000);
 
   return (
-    <div className="modal-scrim" onClick={close}>
+    <Scrim close={close}>
       <div className="modal lore-modal import-modal" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <h2>Import story</h2>
@@ -159,6 +160,6 @@ export function ImportStoryModal() {
           <input ref={file} type="file" accept=".txt,.md,.markdown,.docx,.epub,.html,.htm,.jsonl,.json,text/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void load(f.name, /\.jsonl$/i.test(f.name) ? f.text() : readSource(f)); }} />
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }

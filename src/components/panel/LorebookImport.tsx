@@ -4,6 +4,7 @@ import { readSource, startExtract, useExtract } from '../../features/extract';
 import { ExtractResults } from './ExtractResults';
 import { ui, useStore } from '../../store/store';
 import type { Chat, CodexEntry } from '../../types';
+import { Scrim } from '../Scrim';
 
 /** Codex → Import lorebook: either read a NovelAI / SillyTavern file directly (no AI), or have the Helper
  * model extract entries from any file or pasted text. */
@@ -113,7 +114,7 @@ export function LorebookImport({ chat }: { chat: Chat }) {
       <input ref={file} type="file" accept=".lorebook,.scenario,.json,application/json" hidden onChange={(e) => void open(e.target.files?.[0])} />
       <input ref={anyFile} type="file" accept=".txt,.md,.json,.html,.htm,.docx,.epub,.lorebook,text/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void extract(f.name, readSource(f)); }} />
       {show && (
-        <div className="modal-scrim" onClick={() => setShow(false)}>
+        <Scrim close={() => setShow(false)}>
           <div className="modal lore-modal" onClick={(e) => e.stopPropagation()}>
             <header className="modal-head">
               <h2>Import lorebook</h2>
@@ -217,7 +218,7 @@ export function LorebookImport({ chat }: { chat: Chat }) {
       )}
             </div>
           </div>
-        </div>
+        </Scrim>
       )}
     </section>
   );

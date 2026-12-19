@@ -16,14 +16,26 @@ export async function putBook(b: CodexBook) {
   return book;
 }
 
+const making = new Map<string, Promise<CodexBook>>();
+
 /** The chat's own book, made on first use. */
 export async function ownBook(chat: Chat): Promise<CodexBook> {
-  const existing = get().codex.find((b) => b.id === chat.codexId);
+  // The story as it is now: the copy passed in may be from before its book was made.
+  const cur = get().chats.find((c) => c.id === chat.id) ?? chat;
+  const existing = get().codex.find((b) => b.id === cur.codexId);
   if (existing) return existing;
-  const book: CodexBook = { id: uid(), name: `${chat.title} (story)`, chatId: chat.id, entries: [], createdAt: Date.now(), updatedAt: Date.now() };
-  await putBook(book);
-  await updateChat({ codexId: book.id }, chat.id);
-  return book;
+  // Two cards accepted at the same moment must share one new book, not make one each.
+  let p = making.get(cur.id);
+  if (!p) {
+    p = (async () => {
+      const book: CodexBook = { id: uid(), name: `${cur.title} (story)`, chatId: cur.id, entries: [], createdAt: Date.now(), updatedAt: Date.now() };
+      await putBook(book);
+      await updateChat({ codexId: book.id }, cur.id);
+      return book;
+    })().finally(() => making.delete(cur.id));
+    making.set(cur.id, p);
+  }
+  return p;
 }
 
 export function newEntry(partial: Partial<CodexEntry> = {}): CodexEntry {

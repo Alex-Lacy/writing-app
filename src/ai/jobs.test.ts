@@ -1,0 +1,97 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { StreamEvent } from '../providers/openai';
+
+// A fake server: each call is counted, and answers whatever the test set up.
+let calls = 0;
+let answer: (signal?: AbortSignal) => AsyncGenerator<StreamEvent>;
+vi.mock('../providers/openai', async (orig) => ({
+  ...(await orig<typeof import('../providers/openai')>()),
+  streamChat: (_p: unknown, _m: string, _messages: never, _params: unknown, signal?: AbortSignal) => {
+    calls++;
+    return answer(signal);
+  },
+}));
+
+const { parseJson, runJob, stopJob } = await import('./jobs');
+const { useStore } = await import('../store/store');
+
+const says = (text: string) => async function* (): AsyncGenerator<StreamEvent> {
+  yield { type: 'content', text };
+  yield { type: 'done', finishReason: 'stop' };
+};
+const busy = async function* (): AsyncGenerator<StreamEvent> {
+  yield* [];
+  throw Object.assign(new Error('Too many requests'), { status: 429 });
+};
+/** Never answers until it is stopped. */
+const hangs = async function* (signal?: AbortSignal): AsyncGenerator<StreamEvent> {
+  yield* [];
+  await new Promise<void>((_, rej) => signal?.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+};
+
+beforeEach(() => {
+  calls = 0;
+  useStore.setState({
+    providers: [{ id: 'p', name: 'Test', baseUrl: 'http://localhost/v1', apiKey: 'k', contextLimit: 32768 }],
+    models: [{ key: 'p::m', providerId: 'p', modelId: 'm' }],
+    settings: { ...useStore.getState().settings, defaultModelKey: 'p::m', activeProviderId: 'p' },
+    jobs: [], streamingId: undefined,
+  });
+});
+const job = (label: string) => runJob({ job: 'updates', label, messages: [{ role: 'user', content: 'Hi' }] });
+const listed = () => useStore.getState().jobs.map((j) => j.label);
+
+describe('parseJson', () => {
+  it('reads plain and fenced JSON', () => {
+    expect(parseJson('{"a":1}')).toEqual({ a: 1 });
+    expect(parseJson('Here you go:\n```json\n{"fixes":[{"n":1}]}\n```\nDone.')).toEqual({ fixes: [{ n: 1 }] });
+    expect(parseJson('["one","two"]')).toEqual(['one', 'two']);
+    expect(parseJson('no json here')).toBeUndefined();
+  });
+  it('gets past words around the JSON that have brackets of their own', () => {
+    expect(parseJson('See note [1] below.\n{"suggestions":[{"type":"title","text":"Docks"}]}')).toEqual({ suggestions: [{ type: 'title', text: 'Docks' }] });
+    expect(parseJson('{"reached":true,"reason":"done"}\n(That covers beat {3}.)')).toEqual({ reached: true, reason: 'done' });
+    expect(parseJson('{"edits":[{"quote":"She said \\"wait}\\" and left."}]} trailing ]')).toEqual({ edits: [{ quote: 'She said "wait}" and left.' }] });
+  });
+});
+
+describe('stopping a side job', () => {
+  it('a job stopped while it waits to try a busy provider again sends nothing more', async () => {
+    vi.useFakeTimers();
+    try {
+      answer = busy;
+      const p = job('Checking notes');
+      const failed = expect(p).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.waitFor(() => expect(calls).toBe(1));
+      const id = useStore.getState().jobs[0].id;
+      answer = says('late');
+      stopJob(id);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await failed;
+      expect(calls).toBe(1);
+      expect(listed()).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a job stopped while it waits behind another ends at once, and the one ahead carries on', async () => {
+    answer = hangs;
+    const first = job('First');
+    first.catch(() => undefined);
+    await vi.waitFor(() => expect(calls).toBe(1));
+    const second = job('Second');
+    expect(listed()).toEqual(['First', 'Second']);
+    stopJob(useStore.getState().jobs[1].id);
+    await expect(second).rejects.toMatchObject({ name: 'AbortError' });
+    expect(listed()).toEqual(['First']);
+    expect(calls).toBe(1);
+    // The next job still runs in its turn.
+    stopJob(useStore.getState().jobs[0].id);
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+    answer = says('{"ok":true}');
+    expect((await job('Third')).text).toBe('{"ok":true}');
+    expect(listed()).toEqual([]);
+  });
+});

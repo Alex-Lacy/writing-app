@@ -5,6 +5,7 @@ import { activeSwipe } from '../types';
 import { compileStory, DEFAULT_COMPILE, download, fileName, toDocx, toPlainText, type CompileOptions } from '../features/compile';
 import { renderMarkdown } from '../lib/markdown';
 import { currentChat, ui, useStore } from '../store/store';
+import { Scrim } from './Scrim';
 
 /** Export: the story as a clean manuscript. */
 export function CompileModal() {
@@ -23,7 +24,7 @@ export function CompileModal() {
     setTimeout(() => setCopied(false), 1200);
   };
   return (
-    <div className="modal-scrim" onClick={close}>
+    <Scrim close={close}>
       <div className="modal compile" onClick={(e) => e.stopPropagation()}>
         <header className="modal-head">
           <h2>Export story</h2>
@@ -53,7 +54,7 @@ export function CompileModal() {
           <div className="compile-preview markdown" dangerouslySetInnerHTML={{ __html: html }} />
         </div>
       </div>
-    </div>
+    </Scrim>
   );
 }
 

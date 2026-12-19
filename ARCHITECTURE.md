@@ -7,7 +7,8 @@ directly (Featherless sends CORS headers), and all data lives in IndexedDB on th
 src/
   types.ts               data model: Chat, Message (with swipes), Codex, Suggestion, Style modules, settings
   db/db.ts               IndexedDB (idb) with numbered MIGRATIONS; export/import (keys excluded)
-  providers/openai.ts    OpenAI-compatible client: listModels, streamChat (SSE), friendly errors
+  providers/openai.ts    OpenAI-compatible client: listModels, streamChat (SSE), friendly errors; a stream
+                         that closes with no finish reason and no [DONE] is reported as cut short
   providers/thinkSplitter.ts   splits inline <think> blocks out of streamed text
   context/build.ts       context pipeline: ContextBlocks + history -> messages within the token budget
   context/codex.ts       Codex triggers, and the blocks for Global notes, Style modules, Story tags, summary
@@ -18,9 +19,19 @@ src/
   store/store.ts         zustand store and core actions (send, generate, swipe, edit, delete), reply hooks
   store/suggestions.ts   suggestion cards: accept / edit / reject / undo for every kind of change
   store/codexStore.ts    Codex books: each story's own book, shared books in the Library
-  features/              helper, updates, summary, rewrite, proofread, compile (Export),
+  features/              helper, updates, summary, rewrite, proofread, compile (Export), retcon, outline,
+                         research (wiki and web lookups for the Helper), importStory / extract (bring in a story and
+                         read it into the Codex), lorebook (NovelAI / SillyTavern import),
                          filter/ (Cliché Filter rules, scanning, fixes), starters (built-in Helpers, Style modules)
+  sync/                  device sync: units and manifests (what changed), link (WebRTC, with a relay as the
+                         fallback), session (pairing, "Sync now", merge, one-step Undo), storyFile (one story
+                         as a file)
+  lib/                   markdown (marked + DOMPurify), attachments, diff, zip, background (replies that
+                         survive a phone switching apps)
   components/            UI; components/panel/ is the Story panel (Setup, Codex, Helper, Cliché Filter, Suggestions)
+  components/Scrim.tsx   the backdrop every window uses: closes on a click that starts outside, or Escape
+  components/ErrorBoundary.tsx   a screen with Reload and "Save a backup" instead of a blank page
+public/sw.js             service worker: the app shell works offline, new versions are offered in a banner
 ```
 
 ## Key decisions
@@ -46,7 +57,15 @@ src/
 - **After-reply hooks** (`replyHooks`): suggested updates (every ~1,500 new words by default), auto-summary
   (at 85% of the context), Cliché Filter (Suggest/Auto modes).
 
-## Phase 3 plan
+- **A reload keeps your place.** Sync, Undo and restoring a backup reload the store from IndexedDB
+  (`init(true)`). The open story stays open, and a reply that is being written keeps going.
+- **Undo delete puts things back where they were.** A deleted version returns to its place in the message
+  as it is now, so versions written since are kept; writing a new message clears the Undo.
+- **Storage failures are shown.** If IndexedDB can't be opened the app says so and offers Try again, and a
+  crash while drawing the page shows the error with a way to save a backup first.
 
-Image attachments for vision models, web search for the Helper, service worker for offline install, and sync
-(every record already has an id and timestamps).
+## Checks
+
+`npm test` (vitest, with fake-indexeddb), `npx oxlint src`, and `npm run build` (which type-checks) run on
+every pull request and again before each deploy. `dev/e2e/` has Playwright scripts that drive the
+app in a real browser against `dev/mock-server.mjs`; see its README.

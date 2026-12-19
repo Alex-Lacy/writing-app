@@ -46,6 +46,8 @@ export function Composer() {
   };
 
   const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+  // Phones: the box is narrow, and a long hint wraps into three lines and makes it that tall.
+  const narrow = typeof matchMedia !== 'undefined' && matchMedia('(max-width: 860px)').matches;
 
   return (
     <>
@@ -113,7 +115,7 @@ export function Composer() {
         ref={ta}
         value={text}
         rows={1}
-        placeholder={waiting ?? resuming ?? (streaming ? 'Writing…' : 'Write the next part, or send empty to let the AI go on')}
+        placeholder={waiting ?? resuming ?? (streaming ? 'Writing…' : narrow ? 'Write the next part…' : 'Write the next part, or send empty to let the AI go on')}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {
           const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
