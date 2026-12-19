@@ -57,7 +57,7 @@ export function ChatView() {
         </div>
       )}
       <SelectionToolbar />
-      <Composer />
+      <Composer scroller={scroll.ref} />
     </div>
   );
 }
