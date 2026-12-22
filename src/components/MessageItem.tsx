@@ -4,6 +4,7 @@ import {
   findModel,
   ui, continueReply, resumeReply, duplicateChat, deleteFrom, deleteMessage, deleteSwipe, editMessage, modelLabel, regenerate, swipe, useStore,
 } from '../store/store';
+import { money } from '../providers/billing';
 import { activeSwipe, type Message } from '../types';
 import { ClicheChip, MessageCards, RewriteBox } from './MessageTools';
 import { useCliches, useHighlight } from './messageHooks';
@@ -66,6 +67,11 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
     <div className={`msg msg-${m.role}${outOfContext ? ' msg-out' : ''}${isLast ? ' msg-last' : ''}`} data-mid={m.id} tabIndex={-1}>
       <div className="msg-head">
         <span className="msg-role">{m.role === 'assistant' ? modelLabel(model) : m.role === 'user' ? 'You' : 'System'}</span>
+        {sw.usage?.cost !== undefined && !streaming && (
+          <span className="muted tiny msg-cost" title={`What this version cost to write${sw.usage.costEstimated ? ' (an estimate from the list price; the real charge can be lower)' : ''}.${sw.usage.prompt ? ` ${sw.usage.prompt.toLocaleString()} tokens sent${sw.usage.cached ? ` (${sw.usage.cached.toLocaleString()} at the cheaper repeated-text rate)` : ''}, ${(sw.usage.completion ?? 0).toLocaleString()} written.` : ''}`}>
+            {sw.usage.costEstimated ? '~' : ''}{money(sw.usage.cost)}
+          </span>
+        )}
         {outOfContext && <span className="badge" title="Older than what fits in the context window">out of context</span>}
         {m.swipes.length > 1 || (m.role === 'assistant' && isLast) ? (
           <span className="swipes">

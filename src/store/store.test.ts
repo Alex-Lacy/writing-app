@@ -13,7 +13,7 @@ vi.mock('../providers/openai', async (orig) => ({
   },
 }));
 
-const { findModel, modelFor, undoDelete, deleteMessage, deleteFrom, deleteSwipe, editMessage, regenerate, init, stop, useStore, newChat, send, continueReply, deleteChat, selectChat, updateChat, SAVE_EVERY_MS, withAttachments, insertMessage, duplicateChat } = await import('./store');
+const { findModel, modelFor, undoDelete, deleteMessage, deleteFrom, deleteSwipe, editMessage, regenerate, init, stop, useStore, newChat, send, continueReply, deleteChat, selectChat, updateChat, setBilling, checkPlan, sendMaxTokens, SAVE_EVERY_MS, withAttachments, insertMessage, duplicateChat } = await import('./store');
 const { repo } = await import('../db/db');
 
 const words = (text: string): (() => AsyncGenerator<StreamEvent>) => async function* () {
@@ -315,5 +315,72 @@ describe('undoing a delete after more changes', () => {
     expect(useStore.getState().lastDeleted).toBeUndefined();
     await undoDelete();
     expect(useStore.getState().messages.map((m) => m.swipes[0].content)).toEqual(['One.', 'Three.']);
+  });
+});
+
+describe('billing', () => {
+  const featherless = { id: 'p', name: 'Featherless', baseUrl: 'https://api.featherless.ai/v1', apiKey: 'k', contextLimit: 32768 };
+  const price = { input: 1, output: 2 };
+  const setup = (billing?: 'flat' | 'payg', contextLimit = 32768) => useStore.setState({
+    providers: [{ ...featherless, billing, contextLimit }],
+    models: [{ key: 'm', providerId: 'p', modelId: 'small-model', price, contextLength: 262144 }],
+    settings: { ...useStore.getState().settings, spend: undefined },
+  });
+  const billed = (cost?: number) => async function* (): AsyncGenerator<StreamEvent> {
+    yield { type: 'content', text: 'Rain fell.' };
+    yield { type: 'done', finishReason: 'stop', usage: { prompt_tokens: 1000, completion_tokens: 500, cached_tokens: 200, cost } };
+  };
+  const last = () => useStore.getState().messages.at(-1)!;
+
+  it('keeps what a reply cost, and a Continue adds to it', async () => {
+    setup('payg');
+    feed = billed(0.01);
+    await send('Go.');
+    expect(last().swipes[0].usage).toMatchObject({ prompt: 1000, completion: 500, cached: 200, cost: 0.01 });
+    feed = billed(0.02);
+    await continueReply(last().id);
+    expect(last().swipes[0].usage!.cost).toBeCloseTo(0.03);
+    expect(useStore.getState().settings.spend!.replies).toBeCloseTo(0.03);
+  });
+
+  it('estimates the cost of a reply that was stopped, and shows none on the flat plan', async () => {
+    setup('payg');
+    const s = slow();
+    feed = s.gen;
+    const p = send('Go.');
+    await vi.waitFor(() => expect(useStore.getState().streamingId).toBeTruthy());
+    s.tick();
+    await vi.waitFor(() => expect(last().swipes[0].content).toBe('word '));
+    stop();
+    s.tick();
+    await p;
+    expect(last().swipes[0].usage).toMatchObject({ costEstimated: true });
+    expect(last().swipes[0].usage!.cost).toBeGreaterThan(0);
+    setup();
+    feed = billed();
+    await send('Go on.');
+    expect(last().swipes[0].usage!.cost).toBeUndefined();
+    expect(useStore.getState().settings.spend).toBeUndefined();
+  });
+
+  it('follows the account: the flat plan brings the context back under its cap', async () => {
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ id: 'feather_pro_plus', name: 'Feather Chat', credits: null })));
+    try {
+      setup('payg', 131072);
+      expect(await checkPlan(useStore.getState().providers[0])).toMatchObject({ billing: 'flat', switched: true });
+      expect(useStore.getState().providers[0]).toMatchObject({ billing: 'flat', contextLimit: 32768 });
+      expect(await checkPlan(useStore.getState().providers[0])).toMatchObject({ switched: false });
+      // Switching to pay-per-token never raises the context (and so the cost) by itself.
+      await setBilling('p', 'payg');
+      expect(useStore.getState().providers[0]).toMatchObject({ billing: 'payg', contextLimit: 32768 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('never asks Featherless for a longer reply than it accepts', () => {
+    setup('payg', 262144);
+    const chat = useStore.getState().chats[0];
+    expect(sendMaxTokens(chat, { tokens: { total: 5000 } } as never)).toBe(32768);
   });
 });

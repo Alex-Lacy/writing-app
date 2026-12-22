@@ -254,6 +254,7 @@ export const repo = {
       const byId = <T extends { id: string }>(a: T[] = [], b: T[] = []) => [...a.filter((x) => !b.some((y) => y.id === x.id)), ...b];
       tx.objectStore('kv').put({
         ...inc, ...cur,
+        spend: cur.spend, // this device's own spending
         defaultWriting: normalizeWriting(inc.defaultWriting ?? cur.defaultWriting),
         defaultSystemPrompt: inc.defaultSystemPrompt ?? cur.defaultSystemPrompt,
         globalNotes: inc.globalNotes ?? cur.globalNotes,

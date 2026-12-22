@@ -12,8 +12,16 @@ export interface ProviderConfig {
   apiKey: string;
   /** Hard context cap imposed by the provider/plan (tokens). */
   contextLimit: number;
+  /** Featherless: a flat monthly plan (the default) or Pay-As-You-Go, where every token costs money. */
+  billing?: 'flat' | 'payg';
   /** Join back-to-back messages from the same side before sending (strict-template models). */
   joinTurns?: boolean;
+}
+
+/** USD per million tokens. */
+export interface TokenPrice {
+  input: number;
+  output: number;
 }
 
 export interface ModelEntry {
@@ -28,6 +36,8 @@ export interface ModelEntry {
   tools?: boolean;
   /** 'always': reasons before every reply. 'optional': hybrid model that can think or answer directly. */
   thinking?: 'always' | 'optional';
+  /** Pay-per-token price, as last listed by the provider. */
+  price?: TokenPrice;
 }
 
 export interface Preset {
@@ -288,6 +298,17 @@ export interface Attachment {
   text?: string;
 }
 
+export interface Usage {
+  prompt?: number;
+  completion?: number;
+  /** Prompt tokens the provider had cached (billed at a lower rate). */
+  cached?: number;
+  /** What writing this version cost in USD, Continues included. */
+  cost?: number;
+  /** The provider didn't say what it charged: worked out from token counts and the list price. */
+  costEstimated?: boolean;
+}
+
 export interface Swipe {
   content: string;
   reasoning?: string;
@@ -296,7 +317,7 @@ export interface Swipe {
   finishReason?: string;
   error?: string;
   /** Token counts the server reported for the request that made this version. */
-  usage?: { prompt?: number; completion?: number };
+  usage?: Usage;
   /** Cliché Filter hits you chose to leave as they are (rule id + phrase). */
   ignored?: string[];
 }
@@ -375,6 +396,8 @@ export interface AppSettings {
   helpers?: HelperDef[];
   /** Learned characters-per-token ratio from real server counts. */
   charsPerToken?: number;
+  /** What this device has spent on pay-per-token requests (USD) since `since`. */
+  spend?: { since: number; replies: number; jobs: number };
   /** Next chat number. */
   nextChatNum?: number;
   /** One-time data migrations already applied. */

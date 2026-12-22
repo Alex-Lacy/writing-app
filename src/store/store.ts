@@ -4,13 +4,15 @@ import { buildContext, textOf, writingBlocks, type BuildResult, type HistoryItem
 import { backstopCut, lengthBlocks } from '../context/length';
 import { scanText, CODEX_SHARE, codexBlocks, globalNotesBlocks, styleBlocks, tagsBlocks, summaryBlocks, triggeredEntries, canonBlocks, styleReminderBlocks } from '../context/codex';
 import { outlineBlocks, parseOutline } from '../context/outline';
-import { calibrate, currentCharsPerToken, setCharsPerToken } from '../context/tokens';
-import { friendlyError, streamChat, type ProviderError, type WireMessage } from '../providers/openai';
+import { calibrate, currentCharsPerToken, estimateTokens, setCharsPerToken } from '../context/tokens';
+import { streamChat, type ProviderError, type WireMessage } from '../providers/openai';
 import { applySplit } from '../providers/thinkSplitter';
+import { explainError, FEATHERLESS_MAX_REPLY, fetchPlan, fetchPrice, FLAT_CONTEXT, isFeatherless, isPayg, type Plan, priceOf, requestCost, tokenCost } from '../providers/billing';
+import { forgetLimits } from '../ai/fit';
 import { guessThinking } from '../providers/recommended';
 import {
   type Attachment, type Job, activeSwipe, DEFAULT_SETTINGS, FEATHERLESS_PRESET, STORY_PROMPT,
-  type AppSettings, type Chat, type CodexBook, type HelperThread, type Message, type Suggestion, type ModelEntry, type Preset, type ProviderConfig, type Swipe,
+  type AppSettings, type Chat, type CodexBook, type HelperThread, type Message, type Suggestion, type ModelEntry, type Preset, type ProviderConfig, type Swipe, type TokenPrice,
 } from '../types';
 import { uid } from '../lib/id';
 import { holdBusyLock, isNetworkDrop, watchBackground, whenForegroundAndOnline } from '../lib/background';
@@ -233,6 +235,57 @@ export async function upsertProvider(p: ProviderConfig) {
   set({ providers: list.some((x) => x.id === p.id) ? list.map((x) => (x.id === p.id ? p : x)) : [...list, p] });
   await repo.put('providers', p);
 }
+/**
+ * Switches how a Featherless account is billed. The context stays at what it was (a bigger one is
+ * the person's choice, since it costs more per reply), but never above what the flat plan allows.
+ */
+export async function setBilling(providerId: string, billing: 'flat' | 'payg') {
+  // Limits learned from the old plan's refusals no longer hold.
+  forgetLimits();
+  const p = get().providers.find((x) => x.id === providerId);
+  if (!p) return;
+  await upsertProvider({ ...p, billing, contextLimit: billing === 'flat' ? Math.min(p.contextLimit, FLAT_CONTEXT) : p.contextLimit });
+  if (billing === 'payg') void refreshPrices(providerId);
+}
+
+/** Asks Featherless which billing the account is on, and switches the setting to match. */
+export async function checkPlan(p: ProviderConfig): Promise<Plan & { switched: boolean }> {
+  const plan = await fetchPlan(p);
+  const switched = plan.billing !== (p.billing ?? 'flat');
+  if (switched) await setBilling(p.id, plan.billing);
+  return { ...plan, switched };
+}
+
+/** Saves current prices with your models (all of a provider's, or the ones in `known`). */
+export async function savePrices(providerId: string, known: Map<string, TokenPrice>) {
+  const changed = get().models.flatMap((m) => {
+    const price = m.providerId === providerId ? known.get(m.modelId) : undefined;
+    return price && (price.input !== m.price?.input || price.output !== m.price?.output) ? [{ ...m, price }] : [];
+  });
+  if (!changed.length) return;
+  set({ models: get().models.map((m) => changed.find((c) => c.key === m.key) ?? m) });
+  for (const m of changed) await repo.put('models', m);
+}
+
+/** Looks up the prices of your models, one at a time and at most 20, to stay under Featherless's request limit. */
+export async function refreshPrices(providerId: string, only?: string) {
+  const p = get().providers.find((x) => x.id === providerId);
+  if (!p) return;
+  const known = new Map<string, TokenPrice>();
+  for (const m of get().models.filter((x) => x.providerId === providerId && (!only || x.modelId === only)).slice(0, 20)) {
+    const price = await fetchPrice(p, m.modelId).catch(() => undefined);
+    if (price) known.set(m.modelId, price);
+  }
+  await savePrices(providerId, known);
+}
+
+/** Adds to this device's running total of pay-per-token spending. */
+export function addSpend(kind: 'replies' | 'jobs', usd: number | undefined) {
+  if (!usd) return;
+  const cur = get().settings.spend ?? { since: Date.now(), replies: 0, jobs: 0 };
+  void saveSettings({ spend: { ...cur, [kind]: cur[kind] + usd } }).catch(() => {});
+}
+
 export async function deleteProvider(id: string) {
   set({ providers: get().providers.filter((x) => x.id !== id), models: get().models.filter((m) => m.providerId !== id) });
   await repo.del('providers', id);
@@ -522,7 +575,8 @@ export function replyReserve(chat: Chat, s: State = get()) {
 /** max_tokens actually sent: with auto on, everything left in the context window after the prompt. */
 export function sendMaxTokens(chat: Chat, ctx: BuildResult, s: State = get()) {
   const reserve = replyReserve(chat, s);
-  const room = Math.max(reserve, Math.floor(contextLimitFor(chat, s) - s.settings.safetyMargin - ctx.tokens.total));
+  const most = isFeatherless(providerFor(modelFor(chat, s), s)) ? FEATHERLESS_MAX_REPLY : Infinity;
+  const room = Math.min(most, Math.max(reserve, Math.floor(contextLimitFor(chat, s) - s.settings.safetyMargin - ctx.tokens.total)));
   return chat.params.hardCap ? Math.min(room, chat.params.hardCap) : room;
 }
 
@@ -715,6 +769,15 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
   const thinkExtra = thinkingExtra(chat, model);
   const startOffset = swipe.content.length; // the backstop only counts words written now
   let softStopped = false;
+  /** What this version had cost before (a Continue adds to it), and whether the server has reported this request. */
+  const before = swipe.usage;
+  const startThoughts = resumeFresh ? 0 : (swipe.reasoning ?? '').length;
+  let reported = false;
+  const charge = (c: ReturnType<typeof requestCost>) => {
+    if (c.cost === undefined) return;
+    swipe = { ...swipe, usage: { ...swipe.usage, cost: (before?.cost ?? 0) + c.cost, costEstimated: c.costEstimated || before?.costEstimated || undefined } };
+    addSpend('replies', c.cost);
+  };
   const run = async (extra?: Record<string, unknown>): Promise<void> => {
     const withThinking = { ...thinkExtra, ...extra };
     try {
@@ -770,7 +833,13 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
       else {
         swipe = { ...swipe, finishReason: ev.finishReason };
         if (ev.usage?.prompt_tokens) {
-          swipe.usage = { prompt: ev.usage.prompt_tokens, completion: ev.usage.completion_tokens };
+          reported = true;
+          swipe.usage = {
+            prompt: ev.usage.prompt_tokens, completion: ev.usage.completion_tokens,
+            cached: ev.usage.cached_tokens ?? ev.usage.prompt_tokens_details?.cached_tokens,
+            cost: before?.cost, costEstimated: before?.costEstimated,
+          };
+          charge(requestCost(provider, priceOf(model), ev.usage));
           // Pictures count as tokens in ways text length can't predict: only text-only requests teach the estimate.
           if (!ctx.messages.some((m) => Array.isArray(m.content) && m.content.some((c) => c.type === 'image_url'))) calibrate(JSON.stringify(ctx.messages).length, ev.usage.prompt_tokens);
         }
@@ -800,13 +869,17 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
       dropped = true;
       swipe = { ...swipe, finishReason: away ? 'interrupted-bg' : 'interrupted', error: undefined };
     } else if (!aborted) {
-      const msg = friendlyError(e, provider.name);
+      const msg = await explainError(e, provider);
       swipe = { ...swipe, error: msg };
       set({ error: msg });
     } else swipe = { ...swipe, finishReason: softStopped ? 'length-soft' : 'stopped' };
   } finally {
     bg.stop();
     releaseLock();
+    // Stopped or cut off before the server gave its count: the tokens so far were still used.
+    const price = priceOf(model);
+    const got = estimateTokens(swipe.content.slice(startOffset) + (swipe.reasoning ?? '').slice(startThoughts));
+    if (!reported && !staleReasoning && got && price && isPayg(provider)) charge({ cost: tokenCost(price, ctx.tokens.total, got), costEstimated: true });
     if (softStopped) swipe = { ...swipe, finishReason: 'length-soft', error: undefined };
     paint(true);
     abort = null;

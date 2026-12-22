@@ -1,4 +1,4 @@
-import type { GenParams, ProviderConfig } from '../types';
+import type { GenParams, ProviderConfig, TokenPrice } from '../types';
 import { applySplit, ThinkSplitter, type SplitOut } from './thinkSplitter';
 
 // Generic OpenAI-compatible client (Featherless, OpenRouter, local llama.cpp/Ollama, OpenAI itself...).
@@ -21,6 +21,17 @@ export interface RemoteModel {
   tools?: boolean;
   /** Featherless: how many concurrency units one request uses (1 small, 2 medium, 4 large). */
   cost?: number;
+  /** Pay-per-token price. */
+  price?: TokenPrice;
+}
+
+/** The usage block that closes a reply. Featherless adds `cost` (USD) on pay-per-token. */
+export interface WireUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  cached_tokens?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+  cost?: number | string | null;
 }
 
 export type StreamEvent =
@@ -28,7 +39,7 @@ export type StreamEvent =
   | { type: 'reasoning'; text: string }
   /** Text already sent as one kind was really the other: take it off the end of that field. */
   | { type: 'moved'; to: 'reasoning' | 'content'; text: string }
-  | { type: 'done'; finishReason?: string; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+  | { type: 'done'; finishReason?: string; usage?: WireUsage };
 
 /**
  * Our own finish reason for a stream that just stopped: the connection closed without the server
@@ -69,6 +80,14 @@ async function errorFrom(res: Response): Promise<ProviderError> {
   return new ProviderError(msg, res.status);
 }
 
+/** Per million tokens. Featherless gives that directly; OpenRouter only the price of one token. */
+export function mapPrice(m: any): TokenPrice | undefined {
+  const pick = (perMillion: unknown, perToken: unknown) => (typeof perMillion === 'number' ? perMillion : Number.parseFloat(String(perToken)) * 1e6);
+  const input = pick(m?.pricing?.input, m?.pricing?.prompt);
+  const output = pick(m?.pricing?.output, m?.pricing?.completion);
+  return Number.isFinite(input) && Number.isFinite(output) ? { input, output } : undefined;
+}
+
 function mapModel(m: any): RemoteModel {
   return {
     id: String(m.id),
@@ -77,13 +96,18 @@ function mapModel(m: any): RemoteModel {
     vision: m.features?.image_input ?? m.architecture?.input_modalities?.includes?.('image') ?? undefined,
     tools: m.features?.tool_use ?? (Array.isArray(m.supported_parameters) ? m.supported_parameters.includes('tools') : undefined),
     cost: typeof m.concurrency_cost === 'number' ? m.concurrency_cost : undefined,
+    price: mapPrice(m),
   };
 }
 
-async function fetchModelPage(p: ProviderConfig, query: string, signal?: AbortSignal): Promise<any[]> {
-  const res = await fetch(`${base(p)}/models${query}`, { headers: headers(p), signal });
+export async function getJson(p: ProviderConfig, path: string, signal?: AbortSignal): Promise<any> {
+  const res = await fetch(`${base(p)}${path}`, { headers: headers(p), signal });
   if (!res.ok) throw await errorFrom(res);
-  const j = await res.json();
+  return res.json();
+}
+
+async function fetchModelPage(p: ProviderConfig, query: string, signal?: AbortSignal): Promise<any[]> {
+  const j = await getJson(p, `/models${query}`, signal);
   return Array.isArray(j) ? j : (j.data ?? []);
 }
 
@@ -104,11 +128,17 @@ export async function listModelsPage(p: ProviderConfig, page: number, signal?: A
   return rows.map(mapModel);
 }
 
+/** An error that says the prepaid credits have run out. */
+export const outOfCredits = (e: unknown) =>
+  (e as ProviderError)?.status === 402 || /insufficient[ _](credit|fund|balance|quota)|(out of|not enough|no (remaining |usable )?|add (more )?)\s?credits|credit balance/i.test((e as Error)?.message ?? '');
+
 /** Turns fetch's opaque network errors into something actionable. */
 export function friendlyError(e: unknown, providerName = 'the provider'): string {
   const msg = (e as Error)?.message || String(e);
   if (e instanceof TypeError || /NetworkError|Failed to fetch|Load failed/i.test(msg))
     return `Couldn't reach ${providerName}. Most often this is a temporary rate limit (wait a minute and try again); otherwise check your internet connection and the base URL.`;
+  if (outOfCredits(e)) return `You're out of ${providerName} credits, so it isn't taking requests. Add credits on your ${providerName} account page, then try again. Your story is safe.`;
+  if (/at capacity/i.test(msg)) return `This model is too busy at ${providerName} right now. Wait a few seconds and try again, or pick another model.`;
   if (/concurrency/i.test(msg)) return `${providerName} is still busy with another request: your plan allows only so many at once, and large models use the whole allowance. Wait for the other reply (maybe in another tab or app) to finish, then try again.`;
   if ((e as ProviderError)?.status === 429) return `${providerName} is rate-limiting requests. Wait a minute and try again.`;
   if (/image|vision|multimodal|image_url/i.test(msg) && (e as ProviderError)?.status !== undefined && (e as ProviderError).status! < 500)

@@ -38,8 +38,21 @@ Reply with JSON only, no other text:
 ]}
 At most 5 suggestions. If nothing needs changing, reply {"suggestions":[]}.`;
 
+/** Stories being checked now; a reply that finishes meanwhile waits for the next check. */
+const checking = new Set<string>();
+
 /** Runs a check on the story since the last one (or on the given messages). Returns how many cards it made. */
 export async function checkForUpdates(chatId: string): Promise<number> {
+  if (checking.has(chatId)) return 0;
+  checking.add(chatId);
+  try {
+    return await check(chatId);
+  } finally {
+    checking.delete(chatId);
+  }
+}
+
+async function check(chatId: string): Promise<number> {
   const s = useStore.getState();
   const chat = s.chats.find((c) => c.id === chatId);
   if (!chat) return 0;
@@ -68,7 +81,9 @@ export async function checkForUpdates(chatId: string): Promise<number> {
       task: 'Compare the new story text with the current notes above and suggest updates.',
     }),
   });
-  await updateChat({ checkedUpTo: all.at(-1)?.id, wordsSinceCheck: 0 }, chat.id);
+  // Words from replies that finished during the check still count towards the next one.
+  const since = (useStore.getState().chats.find((c) => c.id === chatId)?.wordsSinceCheck ?? 0) - (chat.wordsSinceCheck ?? 0);
+  await updateChat({ checkedUpTo: all.at(-1)?.id, wordsSinceCheck: Math.max(0, since) }, chat.id);
   const props = parseJson<{ suggestions?: Proposal[] }>(res.text)?.suggestions ?? [];
   const cards = toSuggestions(useStore.getState().chats.find((c) => c.id === chatId) ?? chat, props);
   // A newer suggestion for the same entry replaces an older one still waiting.
@@ -174,6 +189,6 @@ replyHooks.push(async ({ chatId, newText }) => {
   const every = chat.updatesEvery ?? DEFAULT_UPDATES_EVERY;
   if (every <= 0) return;
   const words = (chat.wordsSinceCheck ?? 0) + countWords(newText);
-  if (every === 1 || words >= every) await checkForUpdates(chatId);
+  if ((every === 1 || words >= every) && !checking.has(chatId)) await checkForUpdates(chatId);
   else await updateChat({ wordsSinceCheck: words }, chatId);
 });

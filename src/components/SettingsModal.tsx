@@ -4,13 +4,14 @@ import { downloadBackup, repo } from '../db/db';
 import { uid } from '../lib/id';
 import { friendlyError, listModelsPage, PAGE_SIZE, type RemoteModel } from '../providers/openai';
 import { guessThinking, recommendedFor, type RecommendedModel } from '../providers/recommended';
+import { FLAT_CONTEXT, isFeatherless, isPayg, money, PAYG_CONTEXTS, priceOf, tokenCost } from '../providers/billing';
 import { ModelBadges } from './ModelBadges';
-import type { AppSettings, Job, ModelEntry, Theme } from '../types';
+import type { AppSettings, Job, ModelEntry, Theme, TokenPrice } from '../types';
 import { JOB_LABEL, jobModelName } from '../ai/jobs';
 
 const listCache = new Map<string, RemoteModel[]>();
 import {
-  type SettingsTab, currentChat, deleteModel, deletePreset, deleteProvider, init, modelLabel, saveSettings, ui, upsertModel, upsertPreset, upsertProvider, useStore,
+  type SettingsTab, checkPlan, currentChat, modelFor, providerFor, refreshPrices, savePrices, setBilling, deleteModel, deletePreset, deleteProvider, init, modelLabel, saveSettings, ui, upsertModel, upsertPreset, upsertProvider, useStore,
 } from '../store/store';
 import type { ProviderConfig } from '../types';
 import { Scrim } from './Scrim';
@@ -53,7 +54,10 @@ function Providers({ onDone }: { onDone: () => void }) {
     setStatus((s) => ({ ...s, [p.id]: 'Testing…' }));
     try {
       const list = await listModelsPage(p, 1);
-      setStatus((s) => ({ ...s, [p.id]: `✓ Connected, ${list.length >= PAGE_SIZE ? `${list.length.toLocaleString()}+` : list.length.toLocaleString()} models available` }));
+      // The account knows how it's billed. If that lookup fails, the connection itself is still fine.
+      const plan = isFeatherless(p) ? await checkPlan(p).catch(() => undefined) : undefined;
+      const planText = plan ? `. Your account is on ${plan.name}${plan.credits !== undefined ? ` with ${money(plan.credits)} of credit left` : ''}${plan.switched ? ', so Billing was switched to match' : ''}.` : '';
+      setStatus((s) => ({ ...s, [p.id]: `✓ Connected, ${list.length >= PAGE_SIZE ? `${list.length.toLocaleString()}+` : list.length.toLocaleString()} models available${planText}` }));
     } catch (e) {
       setStatus((s) => ({ ...s, [p.id]: `✗ ${friendlyError(e, p.name)}` }));
     }
@@ -72,7 +76,8 @@ function Providers({ onDone }: { onDone: () => void }) {
       {providers.map((p) => (
         <div key={p.id} className="card">
           <label className="field"><span>{p.name} API key</span><input type="password" autoComplete="off" value={p.apiKey} onChange={(e) => update(p, { apiKey: e.target.value.trim() })} placeholder="Paste your key here" /></label>
-          <details className="provider-more" open={!/featherless\.ai/.test(p.baseUrl) || undefined}>
+          {isFeatherless(p) && <Billing p={p} />}
+          <details className="provider-more" open={!isFeatherless(p) || undefined}>
             <summary className="muted small">Service details: name, address, context limit</summary>
             <div className="grid2">
               <label className="field"><span>Name</span><input value={p.name} onChange={(e) => update(p, { name: e.target.value })} /></label>
@@ -95,6 +100,53 @@ function Providers({ onDone }: { onDone: () => void }) {
   );
 }
 
+/** Featherless: flat plan or pay per token, and what follows from it. */
+function Billing({ p }: { p: ProviderConfig }) {
+  const model = useStore((s) => modelFor(currentChat(s), s));
+  const onThis = useStore((s) => providerFor(model, s)?.id === p.id);
+  const spend = useStore((s) => s.settings.spend);
+  const payg = isPayg(p);
+  const price = onThis ? priceOf(model) : undefined;
+  const size = Math.min(p.contextLimit, model?.contextLength ?? Infinity);
+  const sizes = [...new Set([...PAYG_CONTEXTS, p.contextLimit])].sort((a, b) => a - b);
+  const k = (n: number) => `${Math.round(n / 1024)}K`;
+  return (
+    <>
+      <div className="grid2">
+        <label className="field"><span>Billing</span>
+          <select value={payg ? 'payg' : 'flat'} onChange={(e) => void setBilling(p.id, e.target.value as 'flat' | 'payg')}>
+            <option value="flat">Chat plan (flat monthly price)</option>
+            <option value="payg">Pay-As-You-Go (pay per token)</option>
+          </select>
+        </label>
+        {payg && (
+          <label className="field"><span>Context size</span>
+            <select value={p.contextLimit} onChange={(e) => upsertProvider({ ...p, contextLimit: Number(e.target.value) })}>
+              {sizes.map((n) => <option key={n} value={n}>{k(n)} tokens (about {(Math.round((n * 0.75) / 1000) * 1000).toLocaleString()} words)</option>)}
+            </select>
+          </label>
+        )}
+      </div>
+      {payg ? (
+        <p className="muted small">
+          A bigger context lets the model read more of your story, but everything it reads is paid for on every reply.
+          {price && model && <> With {modelLabel(model)}, sending a full {k(size)} costs up to {money(tokenCost(price, size, 0))} a reply{size < p.contextLimit ? ` (${k(size)} is the most this model takes)` : ''}.</>}
+          {' '}The Helper, summaries and other side jobs cost tokens too, and run alongside your story instead of waiting.
+        </p>
+      ) : (
+        <p className="muted small">Up to {k(FLAT_CONTEXT)} of context, one large model at a time. Testing the connection also checks which billing your account is on.</p>
+      )}
+      {spend && (payg || spend.replies + spend.jobs > 0) && (
+        <p className="small">
+          Spent on this device since {new Date(spend.since).toLocaleDateString()}: <b>{money(spend.replies + spend.jobs)}</b>{' '}
+          <span className="muted">(replies {money(spend.replies)}, side jobs {money(spend.jobs)})</span>{' '}
+          <button className="small ghost" onClick={() => saveSettings({ spend: { since: Date.now(), replies: 0, jobs: 0 } })}>Reset</button>
+        </p>
+      )}
+    </>
+  );
+}
+
 function Models() {
   const providers = useStore((s) => s.providers);
   const models = useStore((s) => s.models);
@@ -105,10 +157,11 @@ function Models() {
   const [manual, setManual] = useState('');
   const [busy, setBusy] = useState('');
   const provider = providers.find((p) => p.id === pid);
+  const payg = isPayg(provider);
   const recommended = provider ? recommendedFor(provider.baseUrl) : [];
 
   const addRec = (r: RecommendedModel) =>
-    provider && upsertModel({ key: `${provider.id}::${r.id}`, providerId: provider.id, modelId: r.id, nickname: r.nickname, contextLength: r.contextLength, vision: r.vision, tools: r.tools, thinking: r.thinking });
+    provider && upsertModel({ key: `${provider.id}::${r.id}`, providerId: provider.id, modelId: r.id, nickname: r.nickname, contextLength: r.contextLength, vision: r.vision, tools: r.tools, thinking: r.thinking, price: r.price });
 
   // Loads every page one at a time, ~1.5s apart, to stay under Featherless's limit of
   // 30 requests per 45s. Results are cached for the session so reopening Settings is free.
@@ -130,6 +183,7 @@ function Models() {
       }
       all.sort((a, b) => a.id.localeCompare(b.id));
       listCache.set(provider.id, all);
+      void savePrices(provider.id, new Map(all.flatMap((m) => (m.price ? [[m.id, m.price] as const] : []))));
       setBusy('');
     } catch (e) {
       setBusy(`✗ ${friendlyError(e, provider.name)}${all.length ? ` (kept ${all.length.toLocaleString()} loaded so far)` : ''}`);
@@ -140,9 +194,10 @@ function Models() {
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     return remote.filter((m) => terms.every((t) => m.id.toLowerCase().includes(t))).slice(0, 200);
   }, [remote, q]);
-  const add = (modelId: string, contextLength?: number, vision?: boolean, tools?: boolean) => {
+  const add = (modelId: string, contextLength?: number, vision?: boolean, tools?: boolean, price?: TokenPrice) => {
     if (!provider) return;
-    upsertModel({ key: `${provider.id}::${modelId}`, providerId: provider.id, modelId, contextLength, vision, tools, thinking: guessThinking(modelId) });
+    void upsertModel({ key: `${provider.id}::${modelId}`, providerId: provider.id, modelId, contextLength, vision, tools, thinking: guessThinking(modelId), price });
+    if (payg && !price) void refreshPrices(provider.id, modelId);
   };
 
   return (
@@ -152,7 +207,7 @@ function Models() {
       {models.map((m) => (
         <div key={m.key} className="model-row">
           <input className="nick" value={m.nickname ?? ''} placeholder={modelLabel({ ...m, nickname: undefined })} onChange={(e) => upsertModel({ ...m, nickname: e.target.value || undefined })} title="Nickname" />
-          <span className="muted small model-id" title={m.modelId}>{m.modelId} · {providers.find((p) => p.id === m.providerId)?.name} <ModelBadges m={m} showCtx={false} /></span>
+          <span className="muted small model-id" title={m.modelId}>{m.modelId} · {providers.find((p) => p.id === m.providerId)?.name} <ModelBadges m={{ ...m, price: priceOf(m) }} showCtx={false} payg={isPayg(providers.find((p) => p.id === m.providerId))} /></span>
           <input className="ctx" type="number" value={m.contextLength ?? ''} placeholder="context" title="Model context length in tokens (optional)" onChange={(e) => upsertModel({ ...m, contextLength: e.target.value ? Number(e.target.value) : undefined })} />
           <select className="think-sel" value={m.thinking ?? ''} title="Does this model think before replying? Turns on the Thinking control in chat." onChange={(e) => upsertModel({ ...m, thinking: (e.target.value || undefined) as ModelEntry['thinking'] })}>
             <option value="">No thinking</option>
@@ -167,7 +222,7 @@ function Models() {
       {recommended.length > 0 && provider && (
         <>
           <h3>Recommended for {provider.name}</h3>
-          <p className="muted small">Hand-picked from Featherless's ~10,000 models using current writing and roleplay benchmarks. One click adds the model with a nickname. Heavy models write best but use more of your plan's concurrency and need a plan that includes them.</p>
+          <p className="muted small">Hand-picked from Featherless's ~10,000 models using current writing and roleplay benchmarks. One click adds the model with a nickname. {payg ? 'Prices are US dollars per million tokens, sent and written.' : "Heavy models write best but use more of your plan's concurrency and need a plan that includes them."}</p>
           {[...new Set(recommended.map((r) => r.group))].map((g) => (
             <div key={g} className="rec-group">
               <div className="rec-head">
@@ -179,7 +234,7 @@ function Models() {
                 return (
                   <div key={r.id} className="remote-row">
                     <div className="rec-main">
-                      <div><b>{r.nickname}</b> <ModelBadges m={r} /></div>
+                      <div><b>{r.nickname}</b> <ModelBadges m={r} payg={payg} /></div>
                       <div className="muted small">{r.note}</div>
                       <div className="muted tiny" title={r.id}>{r.id}</div>
                     </div>
@@ -209,8 +264,8 @@ function Models() {
               return (
                 <div key={m.id} className="remote-row">
                   <span title={m.id}>{m.id}</span>
-                  <ModelBadges m={m} />
-                  <button className="small" disabled={added} onClick={() => add(m.id, m.contextLength, m.vision, m.tools)}>{added ? 'Added' : 'Add'}</button>
+                  <ModelBadges m={m} payg={payg} />
+                  <button className="small" disabled={added} onClick={() => add(m.id, m.contextLength, m.vision, m.tools, m.price)}>{added ? 'Added' : 'Add'}</button>
                 </div>
               );
             })}

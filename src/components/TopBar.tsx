@@ -1,5 +1,6 @@
 import { useDeferredValue, useMemo } from 'react';
 import { findModel, selectChat, replyReserve, saveSettings, previewFor, contextLimitFor, currentChat, modelLabel, ui, updateChat, useStore } from '../store/store';
+import { isPayg, priceLabel, priceOf } from '../providers/billing';
 import { stopJob } from '../ai/jobs';
 
 /** Opens a Helper's conversation, switching story first if it belongs to another. */
@@ -11,6 +12,7 @@ async function openHelperAt(at: { chatId: string; helperId: string }) {
 export function TopBar() {
   const chat = useStore((s) => currentChat(s));
   const models = useStore((s) => s.models);
+  const providers = useStore((s) => s.providers);
   const defaultKey = useStore((s) => s.settings.defaultModelKey);
   const messages = useStore((s) => s.messages);
   const streaming = useStore((s) => !!s.streamingId);
@@ -27,6 +29,11 @@ export function TopBar() {
   const used = stats ? stats.tokens.total : 0;
   const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
   const sorted = [...models].sort((a, b) => modelLabel(a).localeCompare(modelLabel(b)));
+  /** Paying per token, each model shows its price per million tokens. */
+  const priceTag = (m: (typeof models)[number]) => {
+    const price = isPayg(providers.find((p) => p.id === m.providerId)) ? priceOf(m) : undefined;
+    return price ? ` (${priceLabel(price)})` : '';
+  };
   const value = (findModel(chat?.modelKey, models) ?? findModel(defaultKey, models))?.key ?? '';
 
   return (
@@ -43,7 +50,7 @@ export function TopBar() {
       >
         {!models.some((m) => m.key === value) && <option value="">Choose a model…</option>}
         {sorted.map((m) => (
-          <option key={m.key} value={m.key}>{modelLabel(m)}</option>
+          <option key={m.key} value={m.key}>{modelLabel(m)}{priceTag(m)}</option>
         ))}
         <option value="__manage">＋ Add / manage models…</option>
       </select>

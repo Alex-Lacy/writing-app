@@ -18,7 +18,8 @@ export async function checkBeat(chatId: string, newText: string) {
   const { beats, current } = parseOutline(ol.text);
   if (current >= beats.length) return;
   // One card at a time.
-  if (useStore.getState().suggestions.some((x) => x.chatId === chatId && x.status === 'pending' && x.target.kind === 'outline-next')) return;
+  const waiting = () => useStore.getState().suggestions.some((x) => x.chatId === chatId && x.status === 'pending' && x.target.kind === 'outline-next');
+  if (waiting()) return;
   const res = await runJob({
     job: 'updates',
     chat,
@@ -33,7 +34,7 @@ export async function checkBeat(chatId: string, newText: string) {
   const r = parseJson<{ reached?: boolean; reason?: string }>(res.text);
   if (!r?.reached) return;
   const now = useStore.getState().chats.find((c) => c.id === chatId);
-  if (!now?.outline || parseOutline(now.outline.text).current !== current) return;
+  if (!now?.outline || parseOutline(now.outline.text).current !== current || waiting()) return;
   const added = await addSuggestions(chatId, [{
     source: 'updates',
     target: { kind: 'outline-next', from: current },
