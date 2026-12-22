@@ -26,7 +26,8 @@ testing without spending credits.
 - Copy / Edit / Retry / Delete, versions (swipes ‹ 1/3 ›), Continue, Length control per reply, Branch from any message
 - Attach images (for models marked Vision) and text files; works offline once installed
 - Featherless billing: flat plan (32K context) or pay per token, with a context size you choose, model prices, the cost
-  of each reply and a running total; **Test connection** reads which one the account is on
+  of each reply, a running total and an estimate on jobs that read a whole story; **Test connection** reads which one
+  the account is on
 - Token meter and a Context view showing exactly what is sent, coloured by source
 
 **Story panel (▤)**

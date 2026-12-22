@@ -13,7 +13,9 @@ vi.mock('../providers/openai', async (orig) => ({
   },
 }));
 
-const { findModel, modelFor, undoDelete, deleteMessage, deleteFrom, deleteSwipe, editMessage, regenerate, init, stop, useStore, newChat, send, continueReply, deleteChat, selectChat, updateChat, setBilling, checkPlan, sendMaxTokens, SAVE_EVERY_MS, withAttachments, insertMessage, duplicateChat } = await import('./store');
+const { findModel, modelFor, undoDelete, deleteMessage, deleteFrom, deleteSwipe, editMessage, regenerate, init, stop, useStore, newChat, send, continueReply, deleteChat, selectChat, updateChat, setBilling, checkPlan, sendMaxTokens, SAVE_EVERY_MS, withAttachments, insertMessage, duplicateChat, resumeReply, expectsThinking } = await import('./store');
+const { accept, addSuggestions, undo } = await import('./suggestions');
+const { putBook } = await import('./codexStore');
 const { repo } = await import('../db/db');
 
 const words = (text: string): (() => AsyncGenerator<StreamEvent>) => async function* () {
@@ -71,7 +73,7 @@ describe('chat switching and deleting while a reply streams', () => {
     const s = slow();
     feed = s.gen;
     const done = send('Hi');
-    await flush();
+    await vi.waitFor(() => expect(useStore.getState().streamingId).toBeTruthy());
     s.tick();
     await flush();
     expect(useStore.getState().streamingId).toBeTruthy();
@@ -382,5 +384,128 @@ describe('billing', () => {
     setup('payg', 262144);
     const chat = useStore.getState().chats[0];
     expect(sendMaxTokens(chat, { tokens: { total: 5000 } } as never)).toBe(32768);
+  });
+
+  it('adds up every try of a dropped reply, and asks before the third', async () => {
+    setup('payg');
+    const drop = async function* (): AsyncGenerator<StreamEvent> {
+      yield { type: 'reasoning', text: 'I should open on the storm and then bring Mara in.' };
+      throw new TypeError('network error');
+    };
+    feed = drop;
+    await send('Go.');
+    await vi.waitFor(() => expect(calls).toHaveLength(2), { timeout: 4000 });
+    await vi.waitFor(() => expect(useStore.getState().streamingId).toBeUndefined());
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(calls).toHaveLength(2);
+    expect(useStore.getState().resuming).toBeUndefined();
+    expect(last().swipes[0]).toMatchObject({ content: '', finishReason: 'interrupted' });
+    const total = useStore.getState().settings.spend!.replies;
+    expect(total).toBeGreaterThan(0);
+    expect(last().swipes[0].usage!.cost).toBeCloseTo(total, 10);
+    // Going on by hand counts on from there.
+    feed = billed(0.5);
+    await resumeReply(last().id);
+    expect(last().swipes[0]).toMatchObject({ content: 'Rain fell.' });
+    expect(last().swipes[0].usage!.cost).toBeCloseTo(total + 0.5, 10);
+  });
+
+  it('a new Codex entry leaves the story before it unchanged when paying per token', async () => {
+    const book = await putBook({ id: 'b', name: 'Codex', chatId: useStore.getState().currentChatId, createdAt: 1, updatedAt: 1, entries: [
+      { id: 'a', name: 'World', keys: [], text: 'Magic is rare.', alwaysOn: true, enabled: true },
+      { id: 'j', name: 'Joss', keys: ['Joss'], text: 'A smuggler with one eye.', enabled: true },
+    ] });
+    await updateChat({ codexId: book.id, writing: { ...useStore.getState().chats[0].writing, steering: 'Keep it tense.' } });
+    const sent = async (billing: 'flat' | 'payg') => {
+      setup(billing);
+      feed = billed(0.01);
+      await send('Mara waits.');
+      const before = calls.at(-1)!.messages;
+      await send('Joss comes in.');
+      return { before, after: calls.at(-1)!.messages };
+    };
+    const payg = await sent('payg');
+    // Everything up to the earlier message is word for word the same; the note is with the new one.
+    expect(payg.after[0]).toEqual(payg.before[0]);
+    expect(payg.after[0].content).toContain('Magic is rare.');
+    expect(payg.after[0].content).not.toContain('smuggler');
+    expect(payg.after.at(-1)!.content).toBe('[Background note on Joss: A smuggler with one eye.]\n\n[Steering: Keep it tense.]\n\nJoss comes in.');
+    // The flat plan keeps the Codex at the top.
+    const flat = await sent('flat');
+    expect(flat.after[0].content).toContain('[Joss: A smuggler with one eye.]');
+  });
+});
+
+describe('a message changed while a reply is being written into it', () => {
+  it('keeps the change, and the reply goes on after it', async () => {
+    feed = words('She had a very bad feeling. The door opened');
+    await send('Go.');
+    const id = useStore.getState().messages.at(-1)!.id;
+    const [card] = await addSuggestions(useStore.getState().currentChatId!, [{ source: 'filter', target: { kind: 'passage', messageId: id, swipe: 0, from: 0, to: 27 }, before: 'She had a very bad feeling.', after: 'Her neck prickled.' }]);
+    const s = slow();
+    feed = s.gen;
+    const p = continueReply(id);
+    await vi.waitFor(() => expect(useStore.getState().streamingId).toBe(id));
+    const text = () => useStore.getState().messages.at(-1)!.swipes[0].content;
+    s.tick();
+    await vi.waitFor(() => expect(text()).toBe('She had a very bad feeling. The door opened word '));
+    await accept(card.id);
+    expect(text()).toBe('Her neck prickled. The door opened word ');
+    s.tick();
+    await vi.waitFor(() => expect(text()).toBe('Her neck prickled. The door opened word word '));
+    // Undo works the same way, still mid-reply.
+    await undo(card.id);
+    s.tick();
+    await vi.waitFor(() => expect(text()).toBe('She had a very bad feeling. The door opened word word word '));
+    await accept(card.id);
+    stop();
+    s.tick();
+    await p;
+    expect(text()).toBe('Her neck prickled. The door opened word word word ');
+    expect((await repo.get('messages', id))!.swipes[0].content).toBe(text());
+    expect(useStore.getState().suggestions.find((x) => x.id === card.id)!.status).toBe('accepted');
+  });
+});
+
+describe('a reply stopped before it is clear whether the model is thinking', () => {
+  const guess = (text: string) => async function* (signal?: AbortSignal): AsyncGenerator<StreamEvent> {
+    yield { type: 'reasoning', text, guess: true };
+    while (!signal?.aborted) await flush();
+    throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+  };
+  const stopped = async (text: string) => {
+    useStore.setState({ models: [{ key: 'm', providerId: 'p', modelId: 'some/qwen3-story', thinking: 'optional' }] });
+    feed = guess(text);
+    const p = send('Go.');
+    await vi.waitFor(() => expect(useStore.getState().messages.at(-1)!.swipes[0].reasoning).toBe(text));
+    stop();
+    await p;
+    return useStore.getState().messages.at(-1)!.swipes[0];
+  };
+  it('keeps a story as the story', async () => {
+    const s = await stopped('Rain hammered the tin roofs as Mara stepped onto the pier.');
+    expect(s).toMatchObject({ content: 'Rain hammered the tin roofs as Mara stepped onto the pier.', finishReason: 'stopped' });
+    expect(s.reasoning).toBeUndefined();
+  });
+  it('keeps thinking as thinking', async () => {
+    const s = await stopped('Okay, the user wants the next scene. Mara is on the pier.');
+    expect(s.content).toBe('');
+    expect(s.reasoning).toContain('Okay');
+  });
+  it('learns from a finished reply whether the model thinks when left alone', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) });
+    try {
+      const chat = useStore.getState().chats[0];
+      const m = { key: 'm', providerId: 'p', modelId: 'Qwen/Qwen3.8-27B', thinking: 'optional' as const };
+      expect(expectsThinking(chat, m)).toBe(true);
+      store.set('thinks:Qwen/Qwen3.8-27B', '0');
+      expect(expectsThinking(chat, m)).toBe(false);
+      expect(expectsThinking({ ...chat, thinking: 'light' }, m)).toBe(true);
+      expect(expectsThinking(chat, { ...m, modelId: 'Qwen/Qwen3.5-9B' })).toBe(false);
+      expect(expectsThinking(chat, { ...m, modelId: 'Qwen/Qwen3.5-397B-A17B' })).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

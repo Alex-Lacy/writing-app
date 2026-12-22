@@ -19,7 +19,8 @@ import './features/filter/filter';
 import { TopBar } from './components/TopBar';
 import { restoreExtract } from './features/extract';
 import { restorePrep } from './features/importStory';
-import { init, ui, useStore } from './store/store';
+import { init, letGo, ui, useStore } from './store/store';
+import { claimTab, takeOver, useTab } from './lib/oneTab';
 
 export default function App() {
   const ready = useStore((s) => s.ready);
@@ -38,7 +39,10 @@ export default function App() {
   // "Loading…" on screen for ever with no word on why.
   const [failed, setFailed] = useState<string>();
   const start = (again = false) => void init(again).catch((e: Error) => setFailed(e?.message || String(e)));
-  useEffect(() => start(), []);
+  // Nothing is read or written until this is the only tab in use.
+  const tab = useTab();
+  useEffect(() => claimTab(letGo), []);
+  useEffect(() => { if (tab === 'here') start(); }, [tab]);
   // Work cut short by closing the app: Codex extraction results, and a catch-up to continue.
   useEffect(() => {
     if (!ready) return;
@@ -72,6 +76,15 @@ export default function App() {
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, []);
+  if (tab === 'elsewhere' || tab === 'taking')
+    return (
+      <div className="fatal" role="alert">
+        <h2>Writing Studio is open in another tab</h2>
+        <p>It works in one tab or window at a time, so two copies can't overwrite each other's changes.</p>
+        <p className="muted">Close the other one and this one opens by itself, or carry on here. A reply being written there stops, and what it has so far is kept.</p>
+        <div className="row"><button className="primary" disabled={tab === 'taking'} onClick={() => void takeOver()}>{tab === 'taking' ? 'Saving in the other tab…' : 'Use it here'}</button></div>
+      </div>
+    );
   if (!ready && failed)
     return (
       <div className="fatal" role="alert">

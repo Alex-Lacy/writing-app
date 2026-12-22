@@ -1,7 +1,8 @@
 // "Extract from any file or text": the Helper model reads a document (a past story, notes, an odd
 // lorebook export) in parts and proposes Codex entries. Mentions across parts merge into one entry,
 // and anything already in the story's Codex comes back as an addition to that entry.
-import { runJob, parseJson, type JobProgress } from '../ai/jobs';
+import { jobsCost, runJob, parseJson, type JobProgress } from '../ai/jobs';
+import { estimateTokens } from '../context/tokens';
 import { newEntry, ownBook, upsertEntry } from '../store/codexStore';
 import { create } from 'zustand';
 import { useStore } from '../store/store';
@@ -118,6 +119,16 @@ export function foldFound(found: Found[], items: { name?: string; category?: str
   return out;
 }
 
+const EXTRACT_REPLY = 6000;
+
+/** Roughly what reading these parts costs when paying per token; undefined on a flat plan. */
+export function extractCost(chat: Chat | undefined, parts: string[]): number | undefined {
+  const names = chat ? estimateTokens(storyEntries(chat).map((x) => x.e.name).join('; ')) : 0;
+  return jobsCost('helper', chat, parts.map((p) => ({ prompt: estimateTokens(PROMPT) + names + estimateTokens(p) + 30, reply: EXTRACT_REPLY })));
+}
+/** The same, for the parts a stopped run didn't get to. */
+export const resumeCost = (chat: Chat) => extractCost(chat, place?.parts.slice(place.next) ?? []);
+
 export interface ExtractProgress {
   part: number;
   parts: number;
@@ -144,7 +155,7 @@ export async function extractEntries(chatId: string, text: string, onFound: (f: 
       job: 'helper',
       chat,
       label: `Extracting Codex entries (part ${i + 1} of ${parts.length})`,
-      maxTokens: 6000,
+      maxTokens: EXTRACT_REPLY,
       temperature: 0.3,
       signal,
       onProgress: (p) => tell(p.phase),

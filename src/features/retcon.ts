@@ -2,11 +2,12 @@
 // checked against a stretch of the story. A model returns only the sentences that
 // contradict it, each with the smallest fix; they come back as one group of edits to apply or ignore.
 import { create } from 'zustand';
-import { parseJson, runJob } from '../ai/jobs';
+import { jobsCost, parseJson, runJob } from '../ai/jobs';
 import { locate } from '../components/messageHooks';
 import { uid } from '../lib/id';
 import { codexBooksFor, contextLimitFor, useStore } from '../store/store';
 import { codexBlocks, triggeredEntries } from '../context/codex';
+import { estimateTokens } from '../context/tokens';
 import { accept, addSuggestions, reject, undo } from '../store/suggestions';
 import { activeSwipe, type Chat, type Message, type Suggestion } from '../types';
 
@@ -95,6 +96,17 @@ export function noteFromChanges(cards: Suggestion[], since = Date.now() - 2 * 86
   return lines.length ? `These notes changed; make the story agree with them:\n${lines.join('\n')}` : '';
 }
 
+const RETCON_REPLY = 2500;
+
+/** Roughly what a retcon of these messages costs when paying per token; undefined on a flat plan. */
+export function retconCost(chat: Chat, messages: Message[]): number | undefined {
+  if (jobsCost('retcon', chat, []) === undefined) return undefined;
+  return jobsCost('retcon', chat, chunkMessages(messages).map((part) => {
+    const text = part.map(({ m }) => activeSwipe(m).content).join('\n\n');
+    return { prompt: estimateTokens(PROMPT + notesFor(chat, text) + text) + 100, reply: RETCON_REPLY };
+  }));
+}
+
 export async function startRetcon(chatId: string, note: string, scope: { fromId?: string; count?: number }) {
   const s = useStore.getState();
   const chat = s.chats.find((c) => c.id === chatId);
@@ -113,7 +125,7 @@ export async function startRetcon(chatId: string, note: string, scope: { fromId?
         chat,
         label: chunks.length > 1 ? `Retcon (${ci + 1} of ${chunks.length})` : 'Retcon',
         signal: stopper.signal,
-        maxTokens: 2500,
+        maxTokens: RETCON_REPLY,
         temperature: 0.3,
         messages: [
           { role: 'system', content: `${PROMPT}${notesFor(chat, text)}` },

@@ -25,9 +25,9 @@ const provider = { id: 'p', name: 'Test', baseUrl: 'http://localhost/v1', apiKey
 function serve(lines: string[], init: ResponseInit = { status: 200, headers: { 'content-type': 'text/event-stream' } }) {
   vi.stubGlobal('fetch', async () => new Response(lines.join(''), init));
 }
-async function read(): Promise<StreamEvent[]> {
+async function read(expectThinking = false): Promise<StreamEvent[]> {
   const out: StreamEvent[] = [];
-  for await (const ev of streamChat(provider, 'm', [{ role: 'user', content: 'Hi' }], { maxTokens: 100 })) out.push(ev);
+  for await (const ev of streamChat(provider, 'm', [{ role: 'user', content: 'Hi' }], { maxTokens: 100 }, undefined, undefined, expectThinking)) out.push(ev);
   return out;
 }
 const chunk = (delta: object, finish?: string) => `data: ${JSON.stringify({ choices: [{ delta, ...(finish ? { finish_reason: finish } : {}) }] })}\n\n`;
@@ -53,6 +53,24 @@ describe('streamChat', () => {
   it('takes a closing [DONE] with no finish reason as finished', async () => {
     serve([chunk({ content: 'Rain fell.' }), 'data: [DONE]\n\n']);
     expect((await read()).at(-1)).toEqual({ type: 'done', finishReason: undefined, usage: undefined });
+  });
+
+  it('marks thinking that is only assumed, and says afterwards whether the model did think', async () => {
+    serve([chunk({ content: 'Rain fell.' }), chunk({ content: ' Mara ran.' }, 'stop')]);
+    const direct = await read(true);
+    expect(direct.filter((e) => e.type === 'reasoning').every((e) => (e as { guess?: boolean }).guess)).toBe(true);
+    expect(direct).toContainEqual({ type: 'moved', to: 'content', text: 'Rain fell. Mara ran.' });
+    expect(direct.at(-1)).toMatchObject({ finishReason: 'stop', thought: false });
+
+    serve([chunk({ content: 'She should run.' }), chunk({ content: '</think>Rain fell.' }, 'stop')]);
+    expect((await read(true)).at(-1)).toMatchObject({ thought: true });
+    serve([chunk({ reasoning_content: 'She should run.' }), chunk({ content: 'Rain fell.' }, 'stop')]);
+    const own = await read(true);
+    expect(own[0]).toEqual({ type: 'reasoning', text: 'She should run.' });
+    expect(own.at(-1)).toMatchObject({ thought: true });
+    // Cut off partway: it can't be told.
+    serve([chunk({ content: 'Rain fell on' }, 'length')]);
+    expect((await read(true)).at(-1)).not.toHaveProperty('thought');
   });
 
   it('reads an error given as plain text or as an object', async () => {

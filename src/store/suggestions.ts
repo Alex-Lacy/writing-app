@@ -19,6 +19,18 @@ interface MoveUndo {
   made: { bookId: string; folder: string }[];
 }
 
+/** What Undo needs for a Codex edit or removal: the entry as it was, and the trigger words the card gave it. */
+interface EntryUndo { bookId: string; entry: CodexEntry; index: number; keys?: string[] }
+
+const sameKeys = (a: string[] = [], b: string[] = []) => a.join('\n') === b.join('\n');
+
+/** The card's changes to the trigger words, made to the ones the entry has now. Without `was` (a card from before it was kept), nothing is taken away. */
+function mergeKeys(now: string[], was: string[] | undefined, wanted: string[]): string[] {
+  if (was && sameKeys(now, was)) return wanted;
+  const has = (list: string[], k: string) => list.some((x) => x.toLowerCase() === k.toLowerCase());
+  return [...now.filter((k) => !was || !has(was, k) || has(wanted, k)), ...wanted.filter((k) => !has(now, k) && !(was && has(was, k)))];
+}
+
 /** Suggestion target for "the story's own Codex" before that book exists. */
 export const OWN_BOOK = 'own';
 
@@ -124,10 +136,12 @@ async function acceptNow(id: string, edited?: string) {
       const b = get().codex.find((b) => b.id === t.bookId);
       const old = b?.entries.find((e) => e.id === t.entryId);
       if (!b || !old) return fail(x, 'that Codex entry no longer exists.');
-      // Only what the card is about (name, triggers, text); switches and priority set since stay.
-      const entries = t.kind === 'codex-remove' ? b.entries.filter((e) => e.id !== t.entryId) : b.entries.map((e) => (e.id === t.entryId ? { ...e, name: t.entry.name, keys: t.entry.keys, text: after } : e));
+      if (old.text !== x.before) return fail(x, 'that Codex entry was edited after this was suggested.');
+      // Only what the card is about (triggers, text); a new name, switches and priority set since stay.
+      const keys = t.kind === 'codex-edit' ? mergeKeys(old.keys, t.was, t.entry.keys) : [];
+      const entries = t.kind === 'codex-remove' ? b.entries.filter((e) => e.id !== t.entryId) : b.entries.map((e) => (e.id === t.entryId ? { ...e, keys, text: after } : e));
       await putBook({ ...b, entries });
-      undo = { bookId: b.id, entry: old, index: b.entries.indexOf(old) };
+      undo = { bookId: b.id, entry: old, index: b.entries.indexOf(old), keys } satisfies EntryUndo;
       break;
     }
     case 'codex-move': {
@@ -162,8 +176,12 @@ async function acceptNow(id: string, edited?: string) {
       const at = prev.findIndex((p) => replaced.has(p.id));
       const kept = prev.filter((p) => !replaced.has(p.id));
       const summary = at >= 0 ? [...kept.slice(0, at), part, ...kept.slice(at)] : [...kept, part];
-      undo = { summary: prev, condensed: await setCondensed(chat.id, part.messageIds, true) };
+      // The summary goes in first: closed between the two, the app then sends a little too much,
+      // rather than leaving out messages that no summary covers.
+      const condensed = await sentInFull(chat.id, part.messageIds);
+      undo = { summary: prev, condensed };
       await updateChat({ summary }, chat.id);
+      await setCondensedIds(chat.id, condensed, true);
       break;
     }
     case 'style-add': {
@@ -274,12 +292,28 @@ async function undoNow(id: string) {
     case 'codex-add': {
       const { bookId: bid, entryId } = u as { bookId: string; entryId: string };
       const b = get().codex.find((b) => b.id === bid);
+      const cur = b?.entries.find((e) => e.id === entryId);
+      if (cur && (cur.text !== x.after || cur.name !== t.entry.name || !sameKeys(cur.keys, t.entry.keys))) {
+        set({ error: 'Couldn’t undo: that Codex entry was edited after it was added. Delete it in the Codex if you don’t want it.' });
+        return;
+      }
       if (b) await putBook({ ...b, entries: b.entries.filter((e) => e.id !== entryId) });
       break;
     }
-    case 'codex-edit':
+    case 'codex-edit': {
+      const { bookId: bid, entry, keys } = u as EntryUndo;
+      const b = get().codex.find((b) => b.id === bid);
+      const cur = b?.entries.find((e) => e.id === entry.id);
+      if (!b || !cur || cur.text !== x.after) {
+        set({ error: `Couldn’t undo: that Codex entry was ${cur ? 'edited' : 'deleted'} after the card was accepted.${cur ? ' Change it by hand instead.' : ''}` });
+        return;
+      }
+      // Only what the card changed goes back; a new name, switches, folder or trigger words set since stay.
+      await putBook({ ...b, entries: b.entries.map((e) => (e.id === entry.id ? { ...e, text: entry.text, keys: sameKeys(cur.keys, keys ?? t.entry.keys) ? entry.keys : cur.keys } : e)) });
+      break;
+    }
     case 'codex-remove': {
-      const { bookId: bid, entry, index } = u as { bookId: string; entry: CodexEntry; index: number };
+      const { bookId: bid, entry, index } = u as EntryUndo;
       const b = get().codex.find((b) => b.id === bid);
       if (!b) break;
       const rest = b.entries.filter((e) => e.id !== entry.id);
@@ -392,12 +426,10 @@ async function putMessageAnywhere(m: Message) {
   set({ messages: get().messages.map((x) => (x.id === m.id ? m : x)) });
   await repo.put('messages', m);
 }
-/** Marks messages as covered by the summary; returns the ids it changed. */
-async function setCondensed(chatId: string, ids: string[], on: boolean): Promise<string[]> {
+/** Which of these messages aren't marked as covered by the summary yet. */
+async function sentInFull(chatId: string, ids: string[]): Promise<string[]> {
   const msgs = chatId === get().currentChatId ? get().messages : await repo.messages(chatId);
-  const changed = msgs.filter((m) => ids.includes(m.id) && !!m.condensed !== on).map((m) => m.id);
-  await setCondensedIds(chatId, changed, on);
-  return changed;
+  return msgs.filter((m) => ids.includes(m.id) && !m.condensed).map((m) => m.id);
 }
 async function setCondensedIds(chatId: string, ids: string[], on: boolean) {
   const msgs = chatId === get().currentChatId ? get().messages : await repo.messages(chatId);

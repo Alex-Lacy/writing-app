@@ -224,24 +224,73 @@ export const repo = {
       helperThreads: await d.getAll('helperThreads'),
     };
   },
+  /** What restoring this backup would do here, to ask about first. */
+  async planImport(data: BackupData): Promise<ImportPlan> {
+    checkBackup(data);
+    const d = await db();
+    const out: ImportPlan = { exportedAt: data.exportedAt, added: 0, same: 0, back: [] };
+    const text = (v: unknown) => JSON.stringify(v);
+    const books = new Map((data.codex ?? []).map((b) => [b.id, b]));
+    for (const c of data.chats!) {
+      const here = await d.get('chats', c.id);
+      if (!here) {
+        out.added++;
+        continue;
+      }
+      const mine = await repo.messages(c.id);
+      const theirs = new Map(data.messages!.filter((m) => m.chatId === c.id).map((m) => [m.id, text(m)]));
+      const newer = mine.filter((m) => !theirs.has(m.id)).length;
+      const changed = mine.filter((m) => theirs.has(m.id) && theirs.get(m.id) !== text(m)).length;
+      const book = here.codexId ? await d.get('codex', here.codexId) : undefined;
+      const same = !newer && !changed && mine.length === theirs.size && text(normalizeChat(here)) === text(normalizeChat(c)) && text(book) === text(books.get(c.codexId ?? ''));
+      if (same) out.same++;
+      else out.back.push({ title: here.title, newer, changed });
+    }
+    return out;
+  },
   /**
-   * Restores a backup made by exportAll. Items with the same id are replaced. Imported models are
-   * attached to a provider on this device when theirs isn't here (API keys are never in backups).
+   * Restores a backup made by exportAll. Its stories come back exactly as they were in it (messages
+   * written since go too: old and new ones side by side would be out of order, and leave the summary
+   * wrong), other items with the same id are replaced, and everything else stays. What it replaces
+   * is kept first, for undoImport. Imported models are attached to a provider on this device when
+   * theirs isn't here (API keys are never in backups).
    */
   async importAll(data: BackupData): Promise<{ chats: number }> {
-    if (!data || typeof data !== 'object' || !Array.isArray(data.chats) || !Array.isArray(data.messages))
-      throw new Error("This file isn't a Writing Studio backup.");
+    checkBackup(data);
     const d = await db();
     const providers = await d.getAll('providers');
     const fallback = providers[0]?.id;
-    const tx = d.transaction(['kv', 'models', 'presets', 'chats', 'messages', 'codex', 'suggestions', 'helperThreads'], 'readwrite');
-    for (const m of data.models ?? []) {
+    const models = (data.models ?? []).flatMap((m) => {
       const providerId = providers.some((p) => p.id === m.providerId) ? m.providerId : fallback;
-      if (providerId) tx.objectStore('models').put({ ...m, providerId, key: `${providerId}::${m.modelId}` });
+      return providerId ? [{ ...m, providerId, key: `${providerId}::${m.modelId}` }] : [];
+    });
+    const presets = data.presets ?? [];
+    const ids = [...data.chats!.map((c) => c.id), ...(data.codex ?? []).map((b) => b.id)];
+    await repo.keepForUndo(ids, {
+      settings: await repo.getSettings(),
+      models: await Promise.all(models.map(async (m) => ({ id: m.key, was: await d.get('models', m.key) }))),
+      presets: await Promise.all(presets.map(async (p) => ({ id: p.id, was: await d.get('presets', p.id) }))),
+    });
+    const tx = d.transaction(['kv', 'models', 'presets', 'chats', 'messages', 'codex', 'suggestions', 'helperThreads'], 'readwrite');
+    for (const m of models) tx.objectStore('models').put(m);
+    for (const p of presets) tx.objectStore('presets').put(p);
+    const inBackup = new Set(ids);
+    // Story numbers are per device: a story keeps the one it has here, and no two share one.
+    const here = new Map((await tx.objectStore('chats').getAll()).map((c) => [c.id, c]));
+    const taken = new Set([...here.values()].map((c) => c.num));
+    let top = Math.max(0, ...[...here.values(), ...data.chats!].map((c) => c.num ?? 0));
+    for (const c of data.chats!) {
+      for (const st of ['messages', 'suggestions', 'helperThreads'] as const)
+        for (const k of await tx.objectStore(st).index('byChat').getAllKeys(c.id)) tx.objectStore(st).delete(k);
+      const num = here.get(c.id)?.num ?? (c.num && !taken.has(c.num) ? c.num : ++top);
+      taken.add(num);
+      tx.objectStore('chats').put({ ...normalizeChat(c), num });
     }
-    for (const p of data.presets ?? []) tx.objectStore('presets').put(p);
-    for (const c of data.chats) tx.objectStore('chats').put(normalizeChat(c));
-    for (const m of data.messages) tx.objectStore('messages').put(m);
+    // A Codex of its own the story got after the backup goes back with it.
+    for (const b of await tx.objectStore('codex').getAll()) if (b.chatId && inBackup.has(b.chatId) && !inBackup.has(b.id)) tx.objectStore('codex').delete(b.id);
+    const chats = new Map(data.chats!.map((c) => [c.id, c]));
+    const lost = new Set([...chats.values()].flatMap((c) => uncovered(c, data.messages!.filter((m) => m.chatId === c.id))));
+    for (const m of data.messages!) tx.objectStore('messages').put(lost.has(m) ? { ...m, condensed: undefined } : m);
     for (const b of data.codex ?? []) tx.objectStore('codex').put(b);
     for (const x of data.suggestions ?? []) tx.objectStore('suggestions').put(x);
     for (const h of data.helperThreads ?? []) tx.objectStore('helperThreads').put(h);
@@ -265,9 +314,71 @@ export const repo = {
       }, 'settings');
     }
     await tx.done;
-    return { chats: data.chats.length };
+    return { chats: data.chats!.length };
+  },
+  /** Before an import changes anything: a copy of what it is about to replace (one, the newest). */
+  async keepForUndo(ids: string[], also: Partial<Pick<ImportUndo, 'settings' | 'models' | 'presets'>> = {}) {
+    await repo.kvPut(IMPORT_UNDO, { at: Date.now(), ids, data: await repo.exportSome(ids), ...also } satisfies ImportUndo);
+  },
+  lastImportAt: async () => (await repo.kvGet<ImportUndo>(IMPORT_UNDO))?.at,
+  /** Puts back what the last import replaced, and takes out what it added. */
+  async undoImport(): Promise<boolean> {
+    const u = await repo.kvGet<ImportUndo>(IMPORT_UNDO);
+    if (!u) return false;
+    await repo.restoreSome(u.ids, u.data);
+    const d = await db();
+    const tx = d.transaction(['kv', 'models', 'presets'], 'readwrite');
+    if (u.settings) {
+      const cur = (await tx.objectStore('kv').get('settings')) as AppSettings | undefined;
+      // Spending and story numbers go on from where they are now.
+      tx.objectStore('kv').put({ ...u.settings, spend: cur?.spend, nextChatNum: cur?.nextChatNum }, 'settings');
+    }
+    for (const m of u.models ?? []) {
+      if (m.was) tx.objectStore('models').put(m.was);
+      else tx.objectStore('models').delete(m.id);
+    }
+    for (const p of u.presets ?? []) {
+      if (p.was) tx.objectStore('presets').put(p.was);
+      else tx.objectStore('presets').delete(p.id);
+    }
+    tx.objectStore('kv').delete(IMPORT_UNDO);
+    await tx.done;
+    return true;
   },
 };
+
+const IMPORT_UNDO = 'importSnapshot';
+interface ImportUndo {
+  at: number;
+  ids: string[];
+  data: BackupData;
+  settings?: AppSettings;
+  models?: { id: string; was?: ModelEntry }[];
+  presets?: { id: string; was?: Preset }[];
+}
+
+export interface ImportPlan {
+  exportedAt?: number;
+  /** Stories this device doesn't have. */
+  added: number;
+  /** Stories that are just the same here. */
+  same: number;
+  /** Stories that go back to an earlier state: how many messages here aren't in the backup, and how many differ. */
+  back: { title: string; newer: number; changed: number }[];
+}
+
+function checkBackup(data: BackupData) {
+  if (!data || typeof data !== 'object' || !Array.isArray(data.chats) || !Array.isArray(data.messages)) throw new Error("This file isn't a Writing Studio backup.");
+}
+
+/**
+ * Messages marked as covered by the summary that no summary part covers. They would be shown but
+ * never sent, so the model wouldn't know that stretch of the story exists.
+ */
+export function uncovered(chat: Chat, messages: Message[]): Message[] {
+  const covered = new Set((chat.summary ?? []).flatMap((p) => p.messageIds));
+  return messages.filter((m) => m.condensed && !covered.has(m.id));
+}
 
 /** Older data used NovelAI-style names (memory, authorsNote, anDepth, anRole). */
 export function normalizeWriting<T>(w: T): T {

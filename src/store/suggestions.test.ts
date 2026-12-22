@@ -308,4 +308,58 @@ describe('Codex cards and books that changed since', () => {
     expect(own[0].id).toBe(chat().codexId);
     expect(own[0].entries.map((e) => e.name).sort()).toEqual(['Mara', 'Rell']);
   });
+
+  describe('edited by hand', () => {
+    const rell = () => useStore.getState().codex.find((b) => b.id === chat().codexId)!.entries.find((e) => e.id === 'r');
+    const change = async (p: Partial<CodexEntry>) => {
+      const b = useStore.getState().codex.find((x) => x.id === chat().codexId)!;
+      await putBook({ ...b, entries: b.entries.map((e) => (e.id === 'r' ? { ...e, ...p } : e)) });
+    };
+    const propose = async (p: object) => (await addSuggestions(chat().id, toSuggestions(chat(), [{ type: 'codex-edit', entry: 'Rell', text: 'Harbourmaster with a scar.', ...p } as never], 'helper')))[0];
+    const status = (id: string) => useStore.getState().suggestions.find((x) => x.id === id)!;
+    beforeEach(async () => {
+      const b = await ownBook(chat());
+      await putBook({ ...b, entries: [entry({ id: 'r', name: 'Rell', keys: ['Rell', 'captain'], text: 'Harbourmaster.' })] });
+      useStore.setState({ error: undefined });
+    });
+
+    it('a card never replaces or removes an entry whose text changed after it was made', async () => {
+      const edit = await propose({});
+      const [gone] = await addSuggestions(chat().id, toSuggestions(chat(), [{ type: 'codex-remove', entry: 'Rell' }], 'helper'));
+      await change({ text: 'Harbourmaster. Owes Mara money.' });
+      await accept(edit.id);
+      await accept(gone.id);
+      expect(status(edit.id).failed).toMatch(/edited after/);
+      expect(status(gone.id).failed).toMatch(/edited after/);
+      expect(rell()!.text).toBe('Harbourmaster. Owes Mara money.');
+    });
+    it('a card keeps the name and trigger words set since', async () => {
+      const c = await propose({ keys: ['Rell', 'the harbourmaster'] });
+      await change({ name: 'Captain Rell', keys: ['Rell', 'captain', 'Old Rell'], alwaysOn: true });
+      await accept(c.id);
+      expect(rell()).toMatchObject({ name: 'Captain Rell', keys: ['Rell', 'Old Rell', 'the harbourmaster'], alwaysOn: true, text: 'Harbourmaster with a scar.' });
+    });
+    it('Undo takes back only what the card changed, and says no once the text was edited', async () => {
+      const c = await propose({ keys: ['Rell'] });
+      await accept(c.id);
+      await change({ alwaysOn: true, folder: 'Harbour' });
+      await undo(c.id);
+      expect(rell()).toMatchObject({ text: 'Harbourmaster.', keys: ['Rell', 'captain'], alwaysOn: true, folder: 'Harbour' });
+      await accept(c.id);
+      await change({ text: 'Harbourmaster with a scar. Left-handed.' });
+      await undo(c.id);
+      expect(rell()!.text).toBe('Harbourmaster with a scar. Left-handed.');
+      expect(status(c.id).status).toBe('accepted');
+      expect(useStore.getState().error).toMatch(/edited after/);
+    });
+    it('Undo of a new entry leaves it once something was added to it', async () => {
+      const [c] = await addSuggestions(chat().id, toSuggestions(chat(), [{ type: 'codex-add', name: 'Pip', text: 'A boy.' }], 'helper'));
+      await accept(c.id);
+      const b = useStore.getState().codex.find((x) => x.id === chat().codexId)!;
+      await putBook({ ...b, entries: b.entries.map((e) => (e.name === 'Pip' ? { ...e, text: 'A boy. Fast.' } : e)) });
+      await undo(c.id);
+      expect(useStore.getState().codex.find((x) => x.id === chat().codexId)!.entries.map((e) => e.name)).toEqual(['Rell', 'Pip']);
+      expect(useStore.getState().error).toMatch(/after it was added/);
+    });
+  });
 });

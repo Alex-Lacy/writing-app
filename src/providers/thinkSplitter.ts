@@ -24,6 +24,8 @@ export class ThinkSplitter {
   private provisional = false;
   private sawTag = false;
   private sawAnyContent = false;
+  /** A think block with something in it was closed. */
+  closed = false;
   /** Everything handed out so far as content / as provisional reasoning, for moves. */
   private shown = '';
   private guessed = '';
@@ -32,6 +34,11 @@ export class ThinkSplitter {
 
   constructor(expectThinking = false) {
     this.inThink = this.provisional = expectThinking;
+  }
+
+  /** Everything so far is only assumed to be reasoning: thinking was expected, and no tag has shown it is. */
+  get guessing() {
+    return this.provisional;
   }
 
   /** The server sent reasoning in its own field, so the text stream is the answer. */
@@ -65,6 +72,7 @@ export class ThinkSplitter {
         }
         const m = ThinkSplitter.CLOSE.exec(this.buf);
         if (m) {
+          if ((this.guessed + this.buf.slice(0, m.index)).trim()) this.closed = true;
           reasoning += this.buf.slice(0, m.index);
           this.buf = this.buf.slice(m.index + m[0].length).replace(/^\s+/, '');
           this.inThink = this.provisional = false;
@@ -89,6 +97,7 @@ export class ThinkSplitter {
         const c = !this.sawTag && ThinkSplitter.CLOSE.exec(this.buf);
         if (c && !ThinkSplitter.OPEN.test(this.shown + content + this.buf.slice(0, c.index))) {
           // A lone closing tag: everything before it was reasoning.
+          if ((this.shown + content + this.buf.slice(0, c.index)).trim()) this.closed = true;
           moved = this.shown + content ? { to: 'reasoning', text: this.shown + content } : undefined;
           reasoning += this.buf.slice(0, c.index);
           this.shown = content = '';
@@ -142,3 +151,10 @@ export function applySplit(acc: { content: string; reasoning: string }, out: Spl
   }
   return { content: content + out.content, reasoning: reasoning + out.reasoning };
 }
+
+/**
+ * Whether text reads like a model talking to itself about the task. Used for a reply stopped while
+ * its text was only assumed to be thinking, to tell thoughts from the start of a story.
+ */
+export const soundsLikeThinking = (text: string) =>
+  /^[\s*#_>-]*(?:\d+[.)][\s*_]*)?(?:ok(?:ay)?\b|alright\b|hmm+\b|right,|so,? (?:the user|i |we )|let me\b|let's (?:think|see|break|start|plan|analy[sz]e)|first,? (?:i|let|we|the user)\b|(?:the|this) (?:user|request|prompt|instructions?|system prompt|task)\b|user(?:'s)? (?:wants|asks|request|input|message)|we (?:need|have|are|must|should) (?:to|asked|given|continu)|i(?:'ll| will| need| should| must| have|'m| am) (?:to |going to |asked to )?(?:continue|write|think|consider|craft|plan|keep|make|follow)|(?:thinking|thought) process|here(?:'s| is) (?:a|my|the) (?:thinking|thought|plan)|analy[sz](?:e|ing|is)\b|understand(?:ing)? the\b|continu(?:e|ing) the story\b)/i.test(text);

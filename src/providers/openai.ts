@@ -36,10 +36,12 @@ export interface WireUsage {
 
 export type StreamEvent =
   | { type: 'content'; text: string }
-  | { type: 'reasoning'; text: string }
+  /** `guess`: thinking was expected, but nothing in the stream has shown yet that this isn't the answer. */
+  | { type: 'reasoning'; text: string; guess?: boolean }
   /** Text already sent as one kind was really the other: take it off the end of that field. */
   | { type: 'moved'; to: 'reasoning' | 'content'; text: string }
-  | { type: 'done'; finishReason?: string; usage?: WireUsage };
+  /** `thought`: when thinking was expected, whether the model did think (left out when it can't be told). */
+  | { type: 'done'; finishReason?: string; usage?: WireUsage; thought?: boolean };
 
 /**
  * Our own finish reason for a stream that just stopped: the connection closed without the server
@@ -221,9 +223,13 @@ export async function* streamChat(
   const split = new ThinkSplitter(expectThinking);
   const emit = function* (out: SplitOut): Generator<StreamEvent> {
     if (out.moved) yield { type: 'moved', ...out.moved };
-    if (out.reasoning) yield { type: 'reasoning', text: out.reasoning };
+    if (out.reasoning) {
+      thought ||= !split.guessing && !!out.reasoning.trim();
+      yield { type: 'reasoning', text: out.reasoning, ...(split.guessing ? { guess: true } : {}) };
+    }
     if (out.content) yield { type: 'content', text: out.content };
   };
+  let thought = false;
   let buf = '';
   let finishReason: string | undefined;
   let usage: any;
@@ -244,6 +250,7 @@ export async function* streamChat(
     const r = d.reasoning_content ?? d.reasoning;
     if (r) {
       yield* emit(split.reasoningElsewhere());
+      thought = true;
       yield { type: 'reasoning', text: r };
     }
     const c = d.content ?? ch.text;
@@ -281,7 +288,9 @@ export async function* streamChat(
   yield* emit(split.flush());
   // The connection closed with no word from the server that the reply was finished.
   if (!finishReason && !sawEnd) finishReason = CUT_SHORT;
-  yield { type: 'done', finishReason, usage };
+  thought ||= split.closed;
+  const ended = finishReason !== CUT_SHORT && finishReason !== 'length';
+  yield { type: 'done', finishReason, usage, ...(expectThinking && (thought || ended) ? { thought } : {}) };
 }
 
 /** Non-streaming helper for tool-style calls (titles now; condense/compile/Slop Slayer rewrites in Phase 2). */

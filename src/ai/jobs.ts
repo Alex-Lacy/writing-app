@@ -5,7 +5,7 @@
 import { applySplit } from '../providers/thinkSplitter';
 import { contextError, fitRequest, knownLimit, learnLimit } from './fit';
 import { estimateTokens } from '../context/tokens';
-import { friendlyError, streamChat, type ProviderError, type WireMessage } from '../providers/openai';
+import { CUT_SHORT, friendlyError, streamChat, type ProviderError, type WireMessage } from '../providers/openai';
 
 const RETRY_WAITS = [5000, 10000, 20000, 30000];
 import { RECOMMENDED_FEATHERLESS } from '../providers/recommended';
@@ -85,6 +85,25 @@ function withCaps(p: ProviderConfig, modelId: string, models?: ModelEntry[]): Jo
   const rec = RECOMMENDED_FEATHERLESS.find((r) => r.id === modelId);
   return { provider: p, modelId, thinking: mine?.thinking ?? rec?.thinking, tools: mine?.tools ?? rec?.tools, contextLength: mine?.contextLength ?? rec?.contextLength, price: mine?.price ?? rec?.price };
 }
+
+/** A model that thinks first writes about this much of it for a job, on top of the answer (it's asked to keep it short). */
+const THINKING_TOKENS = 1000;
+
+/**
+ * Roughly what a run of requests costs when every token is paid for, from the model's list price.
+ * `reply` is the room each answer gets; most use about a third of it. Undefined on a flat plan,
+ * and when the model's price isn't known.
+ */
+export function jobsCost(job: Job, chat: Chat | undefined, requests: { prompt: number; reply: number }[]): number | undefined {
+  const m = jobModel(job, chat);
+  if (!m?.price || !isPayg(m.provider)) return undefined;
+  const thinks = m.thinking === 'always' || (m.thinking === 'optional' && THINKS[job]) ? THINKING_TOKENS : 0;
+  const cap = Math.min(...[m.provider.contextLimit, knownLimit(m.modelId, m.contextLength)].filter((x): x is number => !!x && x > 0), Infinity);
+  return requests.reduce((sum, r) => sum + tokenCost(m.price!, Math.min(r.prompt, Math.max(0, cap - r.reply)), r.reply / 3 + thinks), 0);
+}
+
+/** " · about $1.20", to follow a button's words; nothing where there's no price to show. */
+export const costLabel = (cost: number | undefined) => (cost ? ` · ${cost < 0.01 ? 'under a cent' : `about $${cost.toFixed(2)}`}` : '');
 
 export function jobThinkingExtra(job: Job, m: JobModel, think = THINKS[job]): Record<string, unknown> {
   if (!m.thinking) return {};
@@ -199,6 +218,15 @@ export interface JobResult {
   reasoning: string;
   /** Why the model stopped: 'length' means it hit the reply limit (perhaps while still thinking). */
   finish?: string;
+}
+
+/**
+ * Why a plain-text result can't be used as it is: nothing came back, or it stops partway (the
+ * reply limit, or a connection that closed early). Undefined when it's whole.
+ */
+export function incomplete(r: Pick<JobResult, 'text' | 'finish'>): 'empty' | 'cut off' | undefined {
+  if (!r.text.trim()) return 'empty';
+  return r.finish === 'length' || r.finish === CUT_SHORT ? 'cut off' : undefined;
 }
 
 /** A job that failed or was stopped carries what it had so far, so a caller can keep the thinking. */
@@ -339,6 +367,8 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
           // Out of credits: waiting won't help, so say so at once.
           if (!abort.signal.aborted && (await creditsGone(e, m.provider))) throw keep(new Error(friendlyError({ status: 402 }, m.provider.name)));
           if (!busy || text || attempt >= RETRY_WAITS.length || abort.signal.aborted) throw keep(e);
+          // The next try thinks afresh: what this one thought was counted above, and isn't shown twice.
+          reasoning = '';
           if (!alongside) running = undefined;
           o.onProgress?.({ phase: 'busy', reasoning: reasoning.length });
           await sleep(RETRY_WAITS[attempt++], abort.signal);

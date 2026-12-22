@@ -3,14 +3,15 @@
 // summaries of the older parts (so the story model knows the whole story through Story so far, not
 // just the last ~25K tokens), suggested Background, tags and title, and Codex entries read part by part.
 import { create } from 'zustand';
-import { parseJson, runJob } from '../ai/jobs';
+import { jobsCost, parseJson, runJob } from '../ai/jobs';
 import { countWords } from '../context/length';
+import { estimateTokens } from '../context/tokens';
 import { repo } from '../db/db';
 import { uid } from '../lib/id';
 import { contextLimitFor, currentChat, newChat, updateChat, useStore } from '../store/store';
 import { accept, addSuggestions } from '../store/suggestions';
 import type { Chat, Message } from '../types';
-import { resumeExtract, startExtract, stopExtract, storyEntries, useExtract } from './extract';
+import { chunkText, extractCost, resumeExtract, startExtract, stopExtract, storyEntries, useExtract } from './extract';
 import { notesFit } from './helperContext';
 import { transcript } from './storyText';
 import { keepWordsFor, mergeIfFull, needsSummary, nextStretch, writePart } from './summary';
@@ -213,7 +214,6 @@ export async function catchUpSummary(chatId: string, signal?: AbortSignal): Prom
     const done = msgs.findIndex((m) => m.id === stretch.at(-1)!.id) + 1;
     setStep('summary', { note: `Part ${parts + 1}: messages up to ${done} of ${all}…` });
     const part = await writePart(chat, stretch, signal, true);
-    if (!part.text) throw new Error('The model returned an empty summary.');
     const n = countWords(transcript(stretch));
     const [card] = await addSuggestions(chatId, [{ source: 'summary', target: { kind: 'summary', part }, before: '', after: part.text, reason: `Imported story: covers ${stretch.length} messages (about ${n.toLocaleString()} words).` }]);
     await accept(card.id);
@@ -224,6 +224,18 @@ export async function catchUpSummary(chatId: string, signal?: AbortSignal): Prom
   return parts
     ? `${parts} summary part${parts === 1 ? '' : 's'} covering about ${words.toLocaleString()} words. The rest is sent word for word. Read or edit them under Setup, Auto-summary.`
     : 'Not needed: the whole story fits in the context.';
+}
+
+/** Roughly what each catch-up step costs when paying per token, before the story is imported; undefined on a flat plan. */
+export function catchUpCost(chat: Chat | undefined, text: string, sumParts: number): Record<StepId, number | undefined> {
+  const words = countWords(text);
+  const perWord = estimateTokens(text) / Math.max(1, words);
+  const NOTES = 1500; // the instructions, and the notes sent along
+  return {
+    summary: jobsCost('summary', chat, Array.from({ length: sumParts }, () => ({ prompt: NOTES + 4000 * perWord, reply: 900 }))),
+    setup: jobsCost('helper', chat, [{ prompt: NOTES + Math.min(words, 6000) * perWord + sumParts * 450, reply: 2000 }]),
+    codex: extractCost(chat, chunkText(text)),
+  };
 }
 
 const SETUP = `You set up a story that was just imported into a fiction co-writing tool, so the AI writer can pick it up where it left off. You get the tool's current notes, a summary of the story so far and its most recent part.

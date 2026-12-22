@@ -1,6 +1,6 @@
 import { NumberInput } from './NumberInput';
 import { useEffect, useMemo, useState } from 'react';
-import { downloadBackup, repo } from '../db/db';
+import { downloadBackup, repo, type BackupData, type ImportPlan } from '../db/db';
 import { uid } from '../lib/id';
 import { friendlyError, listModelsPage, PAGE_SIZE, type RemoteModel } from '../providers/openai';
 import { guessThinking, recommendedFor, type RecommendedModel } from '../providers/recommended';
@@ -11,7 +11,7 @@ import { JOB_LABEL, jobModelName } from '../ai/jobs';
 
 const listCache = new Map<string, RemoteModel[]>();
 import {
-  type SettingsTab, checkPlan, currentChat, modelFor, providerFor, refreshPrices, savePrices, setBilling, deleteModel, deletePreset, deleteProvider, init, modelLabel, saveSettings, ui, upsertModel, upsertPreset, upsertProvider, useStore,
+  type SettingsTab, checkPlan, currentChat, modelFor, providerFor, refreshPrices, savePrices, setBilling, deleteModel, deletePreset, deleteProvider, init, letGo, modelLabel, saveSettings, ui, upsertModel, upsertPreset, upsertProvider, useStore,
 } from '../store/store';
 import type { ProviderConfig } from '../types';
 import { Scrim } from './Scrim';
@@ -429,8 +429,17 @@ function StorageStatus() {
     );
 }
 
+/** "3 December 2026, 14:05" */
+const when = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'long', timeStyle: 'short' });
+const count = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
 function Data() {
   const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  /** A backup that was picked, waiting for a yes. */
+  const [asking, setAsking] = useState<{ data: BackupData; plan: ImportPlan }>();
+  const [undoAt, setUndoAt] = useState<number>();
+  useEffect(() => void repo.lastImportAt().then(setUndoAt), []);
   const exportAll = async () => {
     try {
       await downloadBackup();
@@ -438,22 +447,37 @@ function Data() {
       setMsg(`✗ Couldn't make the backup: ${(e as Error).message}`);
     }
   };
-  const importAll = async (f: File) => {
+  /** Runs something that changes stories in storage, then shows them as they are now. */
+  const change = async (work: () => Promise<string>) => {
+    setBusy(true);
     try {
-      const j = JSON.parse(await f.text());
-      const { isStoryFile, importStoryFile } = await import('../sync/storyFile');
-      if (isStoryFile(j)) {
-        const title = await importStoryFile(j, (t) => confirm(`You already have “${t}”. Replace it with the file's version? (Cancel adds the file's version as a copy.)`));
-        await init(true);
-        setMsg(`✓ Imported “${title}”.`);
-        return;
-      }
-      await repo.importAll(j);
+      // A reply being written would be saved over what comes back.
+      await letGo();
+      const done = await work();
       await init(true);
-      setMsg('✓ Imported.');
+      setUndoAt(await repo.lastImportAt());
+      setMsg(`✓ ${done}`);
     } catch (e) {
       setMsg(`✗ ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+      setAsking(undefined);
     }
+  };
+  const pick = async (f: File) => {
+    setMsg('');
+    setAsking(undefined);
+    try {
+      const j = JSON.parse(await f.text().catch(() => '')) as unknown;
+      const { isStoryFile, importStoryFile } = await import('../sync/storyFile');
+      if (isStoryFile(j)) await change(async () => `Imported “${await importStoryFile(j, (t) => confirm(`You already have “${t}”. Replace it with the file's version? (Cancel adds the file's version as a copy.)`))}”.`);
+      else setAsking({ data: j as BackupData, plan: await repo.planImport(j as BackupData) });
+    } catch (e) {
+      setMsg(`✗ ${e instanceof SyntaxError ? "This file isn't a Writing Studio backup or story." : (e as Error).message}`);
+    }
+  };
+  const undo = () => {
+    if (confirm('Put everything the import changed back as it was before it? Anything written in those stories since the import goes too.')) void change(async () => ((await repo.undoImport()) ? 'Undone: what the import changed is back as it was.' : 'There was nothing to undo.'));
   };
   return (
     <div>
@@ -461,9 +485,41 @@ function Data() {
       <StorageStatus />
       <div className="row">
         <button onClick={exportAll}>Export backup</button>
-        <label className="button ghost" title="A full backup, or a single story file (.story.json)">Import backup or story<input type="file" accept="application/json" hidden onChange={(e) => e.target.files?.[0] && importAll(e.target.files[0])} /></label>
+        <label className="button ghost" title="A full backup, or a single story file (.story.json)">Import backup or story<input type="file" accept="application/json" hidden disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void pick(f); }} /></label>
       </div>
+      {asking && <ConfirmImport plan={asking.plan} busy={busy} onCancel={() => setAsking(undefined)} onGo={() => void change(async () => `Restored ${count((await repo.importAll(asking.data)).chats, 'story', 'stories')}.`)} />}
       {msg && <p className="small">{msg}</p>}
+      {undoAt && !asking && <p className="small">Last import: {when(undoAt)}. <button className="small ghost" disabled={busy} onClick={undo}>Undo it</button></p>}
+    </div>
+  );
+}
+
+/** What restoring a backup will do, before it does it. */
+function ConfirmImport({ plan, busy, onGo, onCancel }: { plan: ImportPlan; busy: boolean; onGo: () => void; onCancel: () => void }) {
+  const detail = (b: ImportPlan['back'][number]) => [b.newer && `${count(b.newer, 'message')} written since will go`, b.changed && `${b.changed} changed since`].filter(Boolean).join(', ') || 'setup or older messages differ';
+  const newer = plan.back.some((b) => b.newer || b.changed);
+  return (
+    <div className="card" role="alertdialog" aria-label="Restore this backup?">
+      <b>Restore this backup{plan.exportedAt ? ` from ${when(plan.exportedAt)}` : ''}?</b>
+      <ul className="small">
+        {plan.added > 0 && <li>{count(plan.added, 'story', 'stories')} will be added.</li>}
+        {plan.back.length > 0 && (
+          <li>
+            {count(plan.back.length, 'story', 'stories')} here will go back to how {plan.back.length === 1 ? 'it was' : 'they were'} in the backup:
+            <ul>
+              {plan.back.slice(0, 8).map((b, i) => <li key={i}>“{b.title}”: {detail(b)}</li>)}
+              {plan.back.length > 8 && <li>and {plan.back.length - 8} more</li>}
+            </ul>
+          </li>
+        )}
+        {plan.same > 0 && <li>{count(plan.same, 'story is', 'stories are')} already the same.</li>}
+        <li>Your other stories stay as they are. Library items and writing defaults in the backup replace the ones here.</li>
+      </ul>
+      <p className="muted small">A copy of what this replaces is kept, so you can undo it here afterwards.{newer ? ' To keep the newer text as well, cancel and use Export → Story file on that story first.' : ''}</p>
+      <div className="row">
+        <button className="primary" disabled={busy} onClick={onGo}>{busy ? 'Restoring…' : 'Restore'}</button>
+        <button className="ghost" disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
     </div>
   );
 }
