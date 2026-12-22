@@ -25,6 +25,13 @@ export function learnLimit(modelId: string, limit: number) {
   try { localStorage.setItem(KEY(modelId), String(limit)); } catch { /* no storage */ }
 }
 
+/** Drops every learned limit: they came from the plan the account was on, which has changed. */
+export function forgetLimits() {
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('ctx:')) localStorage.removeItem(k);
+  } catch { /* no storage */ }
+}
+
 const size = (m: WireMessage) => estimateTokens(typeof m.content === 'string' ? m.content : JSON.stringify(m.content)) + 4;
 
 /**

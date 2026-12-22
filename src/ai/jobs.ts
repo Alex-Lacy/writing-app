@@ -1,15 +1,17 @@
 // Side jobs (Helper, Proofread, suggested updates, summaries, Cliché Filter rewrites): which
 // model runs each, and a queue so they never compete with the story reply. Featherless plans
-// cap how many requests can run at once, so jobs wait until the story reply has finished.
+// cap how many requests can run at once, so jobs wait until the story reply has finished. Paying per
+// token there is room for many at once, so there most jobs run alongside the story instead.
 import { applySplit } from '../providers/thinkSplitter';
 import { contextError, fitRequest, knownLimit, learnLimit } from './fit';
 import { estimateTokens } from '../context/tokens';
-import { streamChat, type ProviderError, type WireMessage } from '../providers/openai';
+import { friendlyError, streamChat, type ProviderError, type WireMessage } from '../providers/openai';
 
 const RETRY_WAITS = [5000, 10000, 20000, 30000];
 import { RECOMMENDED_FEATHERLESS } from '../providers/recommended';
-import type { Chat, Job, ModelEntry, ProviderConfig } from '../types';
-import { findModel, modelFor, providerFor, useStore } from '../store/store';
+import { creditsGone, isFeatherless, isPayg, priceOf, requestCost, tokenCost } from '../providers/billing';
+import type { Chat, Job, ModelEntry, ProviderConfig, TokenPrice } from '../types';
+import { addSpend, findModel, modelFor, providerFor, useStore } from '../store/store';
 
 export const JOB_LABEL: Record<Job, string> = {
   helper: 'Helper',
@@ -33,6 +35,7 @@ export interface JobModel {
   thinking?: 'always' | 'optional';
   tools?: boolean;
   contextLength?: number;
+  price?: TokenPrice;
 }
 
 /** Resolves the model for a job: the user's override, else a sensible default, else the story's model. */
@@ -43,7 +46,7 @@ export function jobModel(job: Job, chat?: Chat, o: { noOverride?: boolean; key?:
   const fromKey = (key?: string): JobModel | undefined => {
     if (!key) return undefined;
     // "rec:<id>": a recommended Featherless model, run on the story's Featherless connection.
-    if (key.startsWith('rec:')) return storyProvider && /featherless\.ai/i.test(storyProvider.baseUrl) ? withCaps(storyProvider, key.slice(4), s.models) : undefined;
+    if (key.startsWith('rec:')) return storyProvider && isFeatherless(storyProvider) ? withCaps(storyProvider, key.slice(4), s.models) : undefined;
     const m = findModel(key, s.models);
     // A model removed from "Your models" falls back to the default instead of failing.
     return m ? fromEntry(m, providerFor(m, s)) : undefined;
@@ -52,7 +55,7 @@ export function jobModel(job: Job, chat?: Chat, o: { noOverride?: boolean; key?:
   if (override) return override;
   // Rewrites use the story's own model, to keep its voice.
   const def = FEATHERLESS_DEFAULT[job];
-  if (def && storyProvider && /featherless\.ai/i.test(storyProvider.baseUrl)) return withCaps(storyProvider, def, s.models);
+  if (def && storyProvider && isFeatherless(storyProvider)) return withCaps(storyProvider, def, s.models);
   return storyModel && storyProvider ? fromEntry(storyModel, storyProvider) : undefined;
 }
 
@@ -69,18 +72,18 @@ export function pickableModels(chat?: Chat): { key: string; name: string }[] {
   const s = useStore.getState();
   const mine = s.models.map((m) => ({ key: m.key, name: m.nickname || m.modelId.split('/').pop()! }));
   const p = providerFor(modelFor(chat, s), s);
-  if (!p || !/featherless\.ai/i.test(p.baseUrl)) return mine;
+  if (!p || !isFeatherless(p)) return mine;
   const have = new Set(s.models.filter((m) => m.providerId === p.id).map((m) => m.modelId));
   return [...mine, ...RECOMMENDED_FEATHERLESS.filter((r) => !have.has(r.id)).map((r) => ({ key: `rec:${r.id}`, name: r.nickname }))];
 }
 
 function fromEntry(m: ModelEntry, p?: ProviderConfig): JobModel | undefined {
-  return p ? { provider: p, modelId: m.modelId, thinking: m.thinking, tools: m.tools, contextLength: m.contextLength } : undefined;
+  return p ? { provider: p, modelId: m.modelId, thinking: m.thinking, tools: m.tools, contextLength: m.contextLength, price: priceOf(m) } : undefined;
 }
 function withCaps(p: ProviderConfig, modelId: string, models?: ModelEntry[]): JobModel {
   const mine = models?.find((m) => m.providerId === p.id && m.modelId === modelId);
   const rec = RECOMMENDED_FEATHERLESS.find((r) => r.id === modelId);
-  return { provider: p, modelId, thinking: mine?.thinking ?? rec?.thinking, tools: mine?.tools ?? rec?.tools, contextLength: mine?.contextLength ?? rec?.contextLength };
+  return { provider: p, modelId, thinking: mine?.thinking ?? rec?.thinking, tools: mine?.tools ?? rec?.tools, contextLength: mine?.contextLength ?? rec?.contextLength, price: mine?.price ?? rec?.price };
 }
 
 export function jobThinkingExtra(job: Job, m: JobModel, think = THINKS[job]): Record<string, unknown> {
@@ -93,6 +96,13 @@ export function jobThinkingExtra(job: Job, m: JobModel, think = THINKS[job]): Re
 // ---------- queue ----------
 
 let chain: Promise<unknown> = Promise.resolve();
+/** Paying per token: a queue per kind of job (two of a kind could work on the same text), side by side. */
+const lanes = new Map<Job, Promise<unknown>>();
+/**
+ * Whether a job may run alongside the story reply and other kinds of job. A message rewrite may not:
+ * it streams into the story itself, so a reply started meanwhile would read a half-written message.
+ */
+const runsAlongside = (job: Job, m?: JobModel) => job !== 'rewrite' && isPayg(m?.provider);
 /** The job using the provider right now, if any. */
 let running: { job: Job; abort: AbortController; watched?: boolean } | undefined;
 /** A story reply is about to start; jobs hold back. */
@@ -167,6 +177,8 @@ export interface RunJobOptions {
   onProgress?: (p: JobProgress) => void;
 }
 
+const tokensOf = (ms: WireMessage[]) => ms.reduce((n, x) => n + estimateTokens(typeof x.content === 'string' ? x.content : JSON.stringify(x.content)) + 4, 0);
+
 export interface JobProgress {
   phase: 'sent' | 'busy' | 'thinking' | 'writing';
   /** Characters of reasoning so far. */
@@ -200,7 +212,7 @@ export function stopJob(id: string) {
   stoppers.get(id)?.abort();
 }
 
-/** Runs one job after the story reply and any earlier jobs have finished. */
+/** Runs one job after the story reply and any earlier jobs have finished (or alongside them, paying per token). */
 export function runJob(o: RunJobOptions): Promise<JobResult> {
   // Listed (and stoppable) from the moment it's asked for, while it waits its turn too.
   const id = Math.random().toString(36).slice(2);
@@ -216,6 +228,7 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
   // Stopped while still waiting its turn: it ends at once (and leaves the status line), not when
   // the reply or job ahead of it finishes.
   let begun = false;
+  const alongside = runsAlongside(o.job, jobModel(o.job, o.chat, { key: o.modelKey }));
   const stoppedEarly = new Promise<never>((_, rej) => {
     const early = () => {
       if (begun) return;
@@ -228,15 +241,15 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
   stoppedEarly.catch(() => undefined);
   const run = async (): Promise<JobResult> => {
     try {
-      if (!abort.signal.aborted) await waitForStoryReply(abort.signal);
+      if (!abort.signal.aborted && !alongside) await waitForStoryReply(abort.signal);
       if (abort.signal.aborted) throw stopped('Stopped before it started');
       begun = true;
       const m = jobModel(o.job, o.chat, { key: o.modelKey });
       if (!m) throw new Error('Pick a model first (Settings, then Models).');
-      running = { job: o.job, abort, watched: o.watched };
+      if (!alongside) running = { job: o.job, abort, watched: o.watched };
       return await stream(m);
     } finally {
-      running = undefined;
+      if (!alongside) running = undefined;
       unlist();
     }
   };
@@ -254,6 +267,7 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
       const extra = () => ({ ...jobThinkingExtra(o.job, m, think), ...o.extra });
       const thinkRoom = () => (m.thinking && (m.thinking === 'always' || think) ? (o.thinkRoom ?? 4096) : 0);
       let stalled = '';
+      let billed = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const watch = (ms: number, why: string) => {
         clearTimeout(timer);
@@ -285,6 +299,7 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
           lastSent = fit.messages;
           if (!built && fit.maxOut < Math.min(1024, (o.maxTokens ?? 2048) + thinkRoom())) throw new Error(`This is too long for ${m.modelId.split('/').pop()}'s ${window.toLocaleString()}-token window on your plan, even without the earlier conversation. Pick a model with a bigger window, or shorten the story's setup or Codex.`);
           let finish: string | undefined;
+          billed = false;
           for await (const ev of streamChat(m.provider, m.modelId, fit.messages, { maxTokens: fit.maxOut, temperature: o.temperature ?? 0.5 }, step.signal, extra(), !!thinkRoom())) {
             watch(SILENT_MS, `The reply stopped arriving for ${SILENT_MS / 60_000} minutes, so it was ended. Try again.`);
             if (ev.type === 'moved') {
@@ -297,39 +312,50 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
             } else if (ev.type === 'reasoning') {
               reasoning += ev.text;
               o.onProgress?.({ phase: 'thinking', reasoning: reasoning.length, thoughts: reasoning });
-            } else if (ev.type === 'done') finish = ev.finishReason;
+            } else if (ev.type === 'done') {
+              finish = ev.finishReason;
+              const { cost } = requestCost(m.provider, m.price, ev.usage);
+              billed = cost !== undefined;
+              addSpend('jobs', cost);
+            }
           }
           clearTimeout(timer);
           return { text: text.trim(), reasoning, finish };
         } catch (e) {
           clearTimeout(timer);
+          // Stopped partway: the tokens so far were still used.
+          if (!billed && (text || reasoning) && m.price && isPayg(m.provider)) addSpend('jobs', tokenCost(m.price, tokensOf(lastSent), estimateTokens(text + reasoning)));
           const keep = <E>(err: E): E => Object.assign(err as object, { partial: { text, reasoning } }) as E;
           if (stalled) throw keep(new Error(stalled));
           const ce = !text && !abort.signal.aborted ? contextError((e as Error).message ?? '') : undefined;
           if (ce && fitTries++ < 2) {
             learnLimit(m.modelId, ce.limit);
-            const est = lastSent.reduce((n, x) => n + estimateTokens(typeof x.content === 'string' ? x.content : JSON.stringify(x.content)) + 4, 0);
+            const est = tokensOf(lastSent);
             scale = ce.prompt && est ? Math.max(scale, ce.prompt / est) * 1.03 : scale * 1.15;
             continue;
           }
           // Busy (another request is using the plan's allowance) or a dropped connection: wait and retry.
           const busy = (e as ProviderError).status === 429 || e instanceof TypeError;
+          // Out of credits: waiting won't help, so say so at once.
+          if (!abort.signal.aborted && (await creditsGone(e, m.provider))) throw keep(new Error(friendlyError({ status: 402 }, m.provider.name)));
           if (!busy || text || attempt >= RETRY_WAITS.length || abort.signal.aborted) throw keep(e);
-          running = undefined;
+          if (!alongside) running = undefined;
           o.onProgress?.({ phase: 'busy', reasoning: reasoning.length });
           await sleep(RETRY_WAITS[attempt++], abort.signal);
-          await waitForStoryReply(abort.signal);
+          if (!alongside) await waitForStoryReply(abort.signal);
           // Stopped while it waited to try again: don't send the request after all.
           if (abort.signal.aborted) throw keep(stopped());
-          running = { job: o.job, abort, watched: o.watched };
+          if (!alongside) running = { job: o.job, abort, watched: o.watched };
         } finally {
           abort.signal.removeEventListener('abort', cut);
         }
       }
     }
   };
-  const ran = chain.then(run, run);
-  chain = ran.catch(() => undefined);
+  const ran = (alongside ? lanes.get(o.job) ?? Promise.resolve() : chain).then(run, run);
+  const after = ran.catch(() => undefined);
+  if (alongside) lanes.set(o.job, after);
+  else chain = after;
   return Promise.race([ran, stoppedEarly]);
 }
 

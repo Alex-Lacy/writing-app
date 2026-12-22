@@ -13,7 +13,7 @@ vi.mock('../providers/openai', async (orig) => ({
   },
 }));
 
-const { parseJson, runJob, stopJob } = await import('./jobs');
+const { jobRunning, makeRoomForStory, parseJson, runJob, stopJob, storyStarted } = await import('./jobs');
 const { useStore } = await import('../store/store');
 
 const says = (text: string) => async function* (): AsyncGenerator<StreamEvent> {
@@ -93,5 +93,67 @@ describe('stopping a side job', () => {
     answer = says('{"ok":true}');
     expect((await job('Third')).text).toBe('{"ok":true}');
     expect(listed()).toEqual([]);
+  });
+});
+
+describe('paying per token', () => {
+  const setup = (billing: 'flat' | 'payg') => useStore.setState({
+    providers: [{ id: 'p', name: 'Featherless', baseUrl: 'https://api.featherless.ai/v1', apiKey: 'k', contextLimit: 32768, billing }],
+    streamingId: 'reply being written',
+    settings: { ...useStore.getState().settings, spend: undefined },
+  });
+  const run = (kind: 'updates' | 'helper' | 'summary' | 'rewrite', label: string = kind) => {
+    const p = runJob({ job: kind, label, messages: [{ role: 'user', content: 'Hi' }] });
+    p.catch(() => undefined);
+    return p;
+  };
+  const settle = () => new Promise((r) => setTimeout(r, 30));
+  const stopAll = async (ps: Promise<unknown>[]) => {
+    useStore.setState({ streamingId: undefined });
+    for (const j of useStore.getState().jobs) stopJob(j.id);
+    await Promise.allSettled(ps);
+  };
+
+  it('runs different jobs alongside the story, one of each kind at a time, and rewrites still wait', async () => {
+    setup('payg');
+    answer = hangs;
+    const ps = [run('updates'), run('helper'), run('updates', 'second'), run('rewrite')];
+    await settle();
+    expect(calls).toBe(2);
+    // The story doesn't wait for them, or stop them.
+    await makeRoomForStory();
+    storyStarted();
+    expect(jobRunning()).toBeUndefined();
+    expect(listed()).toHaveLength(4);
+    await stopAll(ps);
+  });
+
+  it('keeps everything waiting for the story on the flat plan', async () => {
+    setup('flat');
+    answer = hangs;
+    const ps = [run('updates'), run('helper')];
+    await settle();
+    expect(calls).toBe(0);
+    await stopAll(ps);
+  });
+
+  it('adds what a job cost to the running total', async () => {
+    setup('payg');
+    answer = async function* () {
+      yield { type: 'content', text: 'ok' };
+      yield { type: 'done', finishReason: 'stop', usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.25 } };
+    };
+    await run('summary');
+    expect(useStore.getState().settings.spend).toMatchObject({ jobs: 0.25, replies: 0 });
+  });
+
+  it('says at once when the credits have run out, without trying again', async () => {
+    setup('payg');
+    answer = async function* () {
+      yield* [];
+      throw Object.assign(new Error('Insufficient credits'), { status: 429 });
+    };
+    await expect(run('helper')).rejects.toThrow(/out of Featherless credits/);
+    expect(calls).toBe(1);
   });
 });

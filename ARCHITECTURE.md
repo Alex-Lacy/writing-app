@@ -9,6 +9,7 @@ src/
   db/db.ts               IndexedDB (idb) with numbered MIGRATIONS; export/import (keys excluded)
   providers/openai.ts    OpenAI-compatible client: listModels, streamChat (SSE), friendly errors; a stream
                          that closes with no finish reason and no [DONE] is reported as cut short
+  providers/billing.ts   flat plan or pay per token (Featherless): plan lookup, prices, request costs, out-of-credit check
   providers/thinkSplitter.ts   splits inline <think> blocks out of streamed text
   context/build.ts       context pipeline: ContextBlocks + history -> messages within the token budget
   context/codex.ts       Codex triggers, and the blocks for Global notes, Style modules, Story tags, summary
@@ -51,7 +52,12 @@ public/sw.js             service worker: the app shell works offline, new versio
   Works with any model, has no step limit, and every change is reviewable.
 - **Side jobs never block the story.** Background jobs (updates, summary, filter) are stopped when a reply
   starts; Helper/Proofread/Rewrite are allowed to finish first ("Waiting for…" in the composer). This matters
-  on Featherless, where one large model uses the whole concurrency allowance.
+  on Featherless's flat plan, where one large model uses the whole concurrency allowance. Paying per token
+  (`isPayg`) there is room for many requests, so each kind of job has its own queue and runs alongside the
+  story; only a whole-message or passage Rewrite still takes turns, because it streams into the story itself.
+- **Costs come from the server.** `usage.cost` is used when present; otherwise the cost is worked out from the
+  list price and marked as an estimate (`~`). Featherless refuses a `max_tokens` over 32,768, so replies are
+  capped there however big the context is.
 - **Rewrites see the story around the passage** (before/after text, setup, triggered Codex, summary of
   earlier parts), even for parts already summarised: originals are never deleted.
 - **After-reply hooks** (`replyHooks`): suggested updates (every ~1,500 new words by default), auto-summary

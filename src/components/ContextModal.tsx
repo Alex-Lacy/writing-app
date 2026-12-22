@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import type { Part } from '../context/build';
-import { previewFor, contextLimitFor, currentChat, replyReserve, sendMaxTokens, ui, useStore } from '../store/store';
+import { previewFor, contextLimitFor, currentChat, modelFor, providerFor, replyReserve, sendMaxTokens, ui, useStore } from '../store/store';
+import { isPayg, money, priceOf, tokenCost } from '../providers/billing';
 import { Scrim } from './Scrim';
 
 // How each message is sent. The legend and chips name the content; this names the role.
@@ -37,6 +38,8 @@ export function ContextModal() {
   const room = replyReserve(chat);
   const maxReply = sendMaxTokens(chat, ctx);
   const used = ctx.totals.reduce((n, t) => n + t.tokens, 0);
+  const model = modelFor(chat);
+  const price = isPayg(providerFor(model)) ? priceOf(model) : undefined;
   const free = Math.max(0, limit - used - room - margin);
   const seg = (n: number) => `${Math.max(0.4, (n / limit) * 100)}%`;
   const close = () => ui.openContext(false);
@@ -85,6 +88,13 @@ export function ContextModal() {
             {ctx.droppedIds.length > 0 && <> <b>{ctx.droppedIds.length} older message{ctx.droppedIds.length > 1 ? 's' : ''} didn't fit and {ctx.droppedIds.length > 1 ? 'are' : 'is'} left out.</b></>}
             {ctx.overflow && <> <b>The latest message alone is bigger than the space available.</b></>}
           </p>
+
+          {price && (
+            <p className="muted small">
+              Sending this costs about {money(tokenCost(price, used, 0))}, or less when most of it was sent a moment ago. Each 1,000 tokens written
+              add {money(tokenCost(price, 0, 1000))}. To spend less, lower the context size in Settings, Providers.
+            </p>
+          )}
 
           <div className="row">
             <h3 className="grow">Sent in this order</h3>

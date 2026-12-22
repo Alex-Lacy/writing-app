@@ -88,8 +88,21 @@ export async function writePart(chat: Chat, stretch: Message[], signal?: AbortSi
   return { id: uid(), messageIds: stretch.map((m) => m.id), text: res.text, createdAt: Date.now() };
 }
 
+/** Stories being summarised now: a reply that finishes meanwhile mustn't have the same stretch done twice. */
+const summarising = new Set<string>();
+
 /** Summarises the next stretch. Returns true when it made a summary, otherwise why not. */
 export async function summariseNext(chatId: string, opts: { force?: boolean } = {}): Promise<true | string> {
+  if (summarising.has(chatId)) return 'A summary is already being written.';
+  summarising.add(chatId);
+  try {
+    return await writeNext(chatId, opts);
+  } finally {
+    summarising.delete(chatId);
+  }
+}
+
+async function writeNext(chatId: string, opts: { force?: boolean }): Promise<true | string> {
   let chat = useStore.getState().chats.find((c) => c.id === chatId);
   if (!chat) return 'No story.';
   // Saved cards, not just the open chat's: the person may have switched chats meanwhile.

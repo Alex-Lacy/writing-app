@@ -1,7 +1,7 @@
 # Writing Studio
 
 AI chat plus creative-writing tools, as an installable web app. Works with any OpenAI-compatible API
-(defaults to Featherless, https://api.featherless.ai/v1, 32K context cap).
+(defaults to Featherless, https://api.featherless.ai/v1, on its flat Chat plan or Pay-As-You-Go).
 
 ## Run it
 
@@ -25,6 +25,8 @@ testing without spending credits.
 - Streaming with Stop; reasoning shown in a collapsible block; thinking on/off/light/deep where the model allows
 - Copy / Edit / Retry / Delete, versions (swipes ‹ 1/3 ›), Continue, Length control per reply, Branch from any message
 - Attach images (for models marked Vision) and text files; works offline once installed
+- Featherless billing: flat plan (32K context) or pay per token, with a context size you choose, model prices, the cost
+  of each reply and a running total; **Test connection** reads which one the account is on
 - Token meter and a Context view showing exactly what is sent, coloured by source
 
 **Story panel (▤)**
