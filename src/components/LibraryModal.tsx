@@ -1,6 +1,6 @@
 import { noteGone } from '../sync/units';
 import { useState } from 'react';
-import { runJob } from '../ai/jobs';
+import { incomplete, runJob } from '../ai/jobs';
 import { estimateTokens } from '../context/tokens';
 import { reminderText } from '../context/codex';
 import { BUILTIN_HELPERS } from '../features/starters';
@@ -116,6 +116,8 @@ function Styles() {
           { role: 'user', content: m.text },
         ],
       });
+      const why = incomplete(res);
+      if (why) throw new Error(`the condensed version came back ${why}. Try again.`);
       setCondensed({ id: m.id, text: res.text });
     } catch (e) {
       useStore.setState({ error: `Condense failed: ${(e as Error).message}` });

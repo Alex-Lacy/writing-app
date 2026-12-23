@@ -11,14 +11,15 @@
 // trigger word), and every Codex entry is sent when there's room: a detail can contradict an entry
 // whose trigger word isn't in the passage.
 import { budget, type Section } from '../ai/budget';
-import { parseJson, runJob, type JobProgress } from '../ai/jobs';
+import { jobsCost, parseJson, runJob, type JobProgress } from '../ai/jobs';
 import { locate } from '../components/messageHooks';
 import { matchKey } from '../context/codex';
 import { countWords } from '../context/length';
+import { estimateTokens } from '../context/tokens';
 import type { WireMessage } from '../providers/openai';
 import { updateChat, useStore } from '../store/store';
 import { addSuggestions } from '../store/suggestions';
-import { activeSwipe, type Chat, type CodexEntry } from '../types';
+import { activeSwipe, type Chat, type CodexEntry, type Message } from '../types';
 import { create } from 'zustand';
 import { codexScore } from './helperContext';
 import { messagesOf, storyAround, type NewSuggestion } from './rewrite';
@@ -32,6 +33,15 @@ export interface ProofIssue {
   quote: string;
   problem: string;
   fix: string;
+  /** Which message the quote is from, when the passage runs over several. */
+  message?: number;
+}
+
+/** A stretch of one message. */
+export interface Span {
+  messageId: string;
+  from: number;
+  to: number;
 }
 
 export interface ProofreadOptions {
@@ -160,7 +170,7 @@ export interface ProofRequest {
 }
 
 /** The instructions: what to check and how to answer. */
-export function proofHead(o: { grammar: boolean; thorough: boolean; style: boolean; styleMax: number; focus?: boolean }): string {
+export function proofHead(o: { grammar: boolean; thorough: boolean; style: boolean; styleMax: number; focus?: boolean; several?: boolean }): string {
   const steps = [
     `Continuity with the notes. For every character, place and object in the passage, find its Codex entry (and the Background, Canon updates and summary) and compare every concrete detail the passage states with it: appearance (hair colour and style, eye colour, height, build, scars, tattoos, clothing), age, names, nicknames and titles, pronouns, species, relationships, job or rank, abilities, possessions, where they live or come from, what they know. Any mismatch is an error, even a small one such as the wrong hair or eye colour. Canon updates are newer than everything else and win where they disagree.`,
     `Continuity with the story. Compare the passage with the story before and after it and the summary of earlier events: who is present and where, what already happened (or hasn't yet), injuries and deaths, time of day and how much time has passed, weather, objects that were lost, broken, given away or moved, what a character has or hasn't been told, promises and plans, and anything stated earlier that the passage now says differently.`,
@@ -169,7 +179,7 @@ export function proofHead(o: { grammar: boolean; thorough: boolean; style: boole
   if (o.focus) steps.push('The author\'s own note (after the passage): check whatever it asks about with extra care, and report every place the passage goes against it.');
   if (o.style)
     steps.push(`Style. The Style modules in the notes are the author's own instructions for how the prose should read (tense, point of view, tone, pacing, sentence rhythm, what to show or avoid, words or habits to cut). Find up to ${o.styleMax} places where the passage clearly goes against one of them, and rewrite just that stretch (one or two sentences) so it follows the module while saying the same thing and keeping the facts. Pick the clearest, most useful ones; don't rewrite whole paragraphs or change what happens.`);
-  return `You are a careful continuity editor and proofreader for a work of fiction. You check ONE passage (given last, in the person's message) against the story's notes and the story around it.
+  return `You are a careful continuity editor and proofreader for a work of fiction. You check ONE passage (given last, in the person's message) against the story's notes and the story around it.${o.several ? ' The passage runs over several messages, each inside <message n="…"> marks; check all of them, against each other too.' : ''}
 
 Work through these checks in order:
 ${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}
@@ -177,7 +187,7 @@ ${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}
 Only report a detail the passage actually states that disagrees with a source (or a real error); don't flag things the notes simply don't mention, and don't report the same problem twice.${o.style ? '' : ' Ignore style and taste.'}
 
 Reply with JSON only, no other text:
-{"issues":[{"type":"continuity|grammar${o.style ? '|style' : ''}","quote":"<text copied exactly from the passage: the shortest stretch that holds the problem, a few words up to one sentence>","problem":"<one sentence: what's wrong and where the right version comes from, e.g. Codex (Mara): her hair is black>","fix":"<the replacement for the quote>"}]}
+{"issues":[{"type":"continuity|grammar${o.style ? '|style' : ''}",${o.several ? '"message":<the n of the message the quote is in>,' : ''}"quote":"<text copied exactly from the passage: the shortest stretch that holds the problem, a few words up to one sentence>","problem":"<one sentence: what's wrong and where the right version comes from, e.g. Codex (Mara): her hair is black>","fix":"<the replacement for the quote>"}]}
 List continuity problems first. If there are no problems, reply {"issues":[]}.`;
 }
 
@@ -238,24 +248,57 @@ export function issueCards(issues: ProofIssue[], content: string, from: number, 
   });
 }
 
+/** The message each issue is in: the one the model named, if the quote is there, else the first that has it. */
+export function sortIssues(issues: ProofIssue[], texts: string[]): ProofIssue[][] {
+  const out: ProofIssue[][] = texts.map(() => []);
+  for (const it of issues) {
+    const has = (i: number) => !!texts[i] && !!it.quote?.trim() && !!findInRange(texts[i], it.quote, 0, texts[i].length);
+    const said = Number(it.message) - 1;
+    const at = has(said) ? said : texts.findIndex((_, i) => has(i));
+    if (at >= 0) out[at].push(it);
+  }
+  return out;
+}
+
+/** What the model sees of the passage: the text, or each message in its own marks when it runs over several. */
+const passageText = (texts: string[]) => (texts.length > 1 ? texts.map((t, i) => `<message n="${i + 1}">\n${t.trim()}\n</message>`).join('\n') : texts[0].trim());
+
+const replyRoom = (words: number) => Math.max(1500, Math.min(4000, Math.round(words * 2) + 800));
+const BEFORE_WORDS = 6000;
+const AFTER_WORDS = 600;
+
 /** Proofreads a message, or part of one, and adds the problems as cards. Returns how many. */
 export async function proofread(chatId: string, messageId: string, range?: { from: number; to: number }, o: ProofreadOptions = {}): Promise<number> {
-  const chat = useStore.getState().chats.find((c) => c.id === chatId);
   const m = (await messagesOf(chatId)).find((x) => x.id === messageId);
-  if (!chat || !m) return 0;
-  const content = activeSwipe(m).content;
-  const from = range?.from ?? 0;
-  const to = range?.to ?? content.length;
+  return m ? proofreadSpans(chatId, [{ messageId, from: range?.from ?? 0, to: range?.to ?? activeSwipe(m).content.length }], o) : 0;
+}
+
+/** Proofreads one stretch of story, which may run over a few messages in a row, in one request. */
+async function proofreadSpans(chatId: string, spans: Span[], o: ProofreadOptions): Promise<number> {
+  const chat = useStore.getState().chats.find((c) => c.id === chatId);
+  const msgs = await messagesOf(chatId);
+  // A message deleted since the run was planned drops out.
+  const parts = spans.flatMap((s) => {
+    const m = msgs.find((x) => x.id === s.messageId);
+    return m ? [{ ...s, m, content: activeSwipe(m).content }] : [];
+  });
+  if (!chat || !parts.length) return 0;
+  const first = parts[0];
+  const end = parts[parts.length - 1];
+  // Progress shows on the last message: the reply, when a short message of yours is checked with it.
+  const messageId = end.messageId;
+  const texts = parts.map((p) => p.content.slice(p.from, p.to));
   // Plenty of the story before: the budgeter cuts it to the model's window, oldest first.
-  const a = await storyAround(chat, messageId, from, to, { beforeWords: 6000, afterWords: 600 });
-  const grammar = m.role === 'user' || !!o.thorough;
+  const around = await storyAround(chat, first.messageId, first.from, first.to, { beforeWords: BEFORE_WORDS, afterWords: AFTER_WORDS, end: { id: end.messageId, to: end.to } });
+  const a = { ...around, passage: passageText(texts) };
+  const grammar = parts.some((p) => p.m.role === 'user') || !!o.thorough;
   const style = (o.style ?? true) && stylesOn(chat);
   const styleMax = o.thorough ? 4 : 6;
   const focus = o.focus?.trim();
-  const head = proofHead({ grammar, thorough: !!o.thorough, style, styleMax, focus: !!focus });
+  const head = proofHead({ grammar, thorough: !!o.thorough, style, styleMax, focus: !!focus, several: parts.length > 1 });
   const sections = proofSections(chat, a, style);
-  const task = `# THE PASSAGE TO CHECK\n<passage>\n${a.passage.trim()}\n</passage>\n\n${focus ? `# The author's note: also check this\n${focus}\n\n` : ''}Check this passage now, against the Codex entries, the other notes and the story around it. Reply with the JSON only.`;
-  const want = Math.max(1500, Math.min(4000, Math.round(countWords(a.passage) * 2) + 800));
+  const task = `# THE PASSAGE TO CHECK\n<passage>\n${a.passage}\n</passage>\n\n${focus ? `# The author's note: also check this\n${focus}\n\n` : ''}Check this passage now, against the Codex entries, the other notes and the story around it. Reply with the JSON only.`;
+  const want = replyRoom(countWords(a.passage));
   const fit = (limit: number | undefined, scale: number): { messages: WireMessage[]; maxTokens: number; error?: string } => {
     const b = budget({ head, sections, turns: [{ role: 'user', content: task }], keepTurns: 1, reply: { want, floor: 900 }, limit, scale });
     return { messages: [{ role: 'system', content: b.system }, ...b.turns], maxTokens: b.reply, error: b.error };
@@ -296,7 +339,7 @@ export async function proofread(chatId: string, messageId: string, range?: { fro
     useProofLive.setState({ live: undefined, ...(thoughts.trim() ? { last: { chatId, messageId, thoughts, cards: 0, at: Date.now() } } : {}) });
   }
   if (issues === undefined) throw new Error(`The Proofread model's answer couldn't be read${reply ? `: "${reply.slice(0, 80).replace(/\s+/g, ' ')}${reply.length > 80 ? '…' : ''}"` : ''}. Try again, or pick another model for Proofread in Settings.`);
-  const cards = issueCards(issues, content, from, to, { messageId, swipe: m.activeSwipe, max: o.thorough ? 30 : 16, styleMax });
+  const cards = sortIssues(issues, texts).flatMap((list, i) => issueCards(list, parts[i].content, parts[i].from, parts[i].to, { messageId: parts[i].messageId, swipe: parts[i].m.activeSwipe, max: o.thorough ? 30 : 16, styleMax }));
   const added = (await addSuggestions(chatId, cards)).length;
   const last = useProofLive.getState().last;
   if (last?.messageId === messageId && last.chatId === chatId) useProofLive.setState({ last: { ...last, cards: added } });
@@ -350,10 +393,6 @@ let proofAbort: AbortController | undefined;
 export const stopStoryProofread = () => proofAbort?.abort();
 
 /**
- * Proofreads every message (or only the AI's), a message or ~1,200 words at a time, as cards.
- * Messages checked before and unchanged since are skipped, so a stopped run picks up where it was.
- */
-/**
  * Where a part of a message (cut when the run started) sits in its text now: the same words near
  * where they were, else the nth part of the text as it is now. Exported for tests.
  */
@@ -365,14 +404,89 @@ export function placeChunk(now: string, piece: string, was: number, n: number): 
   return parts[Math.min(n, parts.length - 1)] ?? { from: 0, to: now.length };
 }
 
+/** A part of a message to check: the nth of its parts, and whether it's the last (then the message is done). */
+export interface ProofPiece extends Span {
+  n: number;
+  text: string;
+  words: number;
+  last: boolean;
+}
+
+/** The most words checked in one request when messages are put together. */
+const PROOF_BATCH_WORDS = 1500;
+/** A stretch this short always goes with what follows: the story and notes sent along cost far more than it does. */
+const PROOF_SHORT_WORDS = 300;
+
+/**
+ * What a whole-story run checks, one request a batch. Every request carries the story before it and
+ * the notes, so a short message (often yours, before a reply) goes with the ones after it instead
+ * of in a request of its own. Only messages next to each other in the story are put together.
+ */
+export function proofBatches(all: Message[], include: 'story' | 'all', checked: Record<string, string> = {}): ProofPiece[][] {
+  const out: ProofPiece[][] = [];
+  let cur: ProofPiece[] = [];
+  let words = 0;
+  const flush = () => {
+    if (cur.length) out.push(cur);
+    cur = [];
+    words = 0;
+  };
+  for (const m of all) {
+    const text = activeSwipe(m).content;
+    if (m.role === 'system' || !text.trim()) continue;
+    if ((include === 'story' && m.role !== 'assistant') || checked[m.id] === textHash(text)) {
+      flush(); // the messages on either side of it don't follow on from each other
+      continue;
+    }
+    const ranges = proofChunks(text);
+    ranges.forEach((r, n) => {
+      const piece: ProofPiece = { ...r, messageId: m.id, n, text: text.slice(r.from, r.to), words: countWords(text.slice(r.from, r.to)), last: n === ranges.length - 1 };
+      // Two parts of one message stay apart: a fix in the first moves the second.
+      if (cur.at(-1)?.messageId === m.id || (words >= PROOF_SHORT_WORDS && words + piece.words > PROOF_BATCH_WORDS)) flush();
+      cur.push(piece);
+      words += piece.words;
+    });
+  }
+  flush();
+  return out;
+}
+
+/** Roughly what a run costs when paying per token; undefined on a flat plan, or when the model's price isn't known. */
+export function proofStoryCost(chat: Chat, all: Message[], include: 'story' | 'all', fromStart = false): number | undefined {
+  if (jobsCost('proofread', chat, []) === undefined) return undefined;
+  const batches = proofBatches(all, include, fromStart ? {} : chat.proofChecked);
+  const style = stylesOn(chat);
+  const head = proofHead({ grammar: true, thorough: true, style, styleMax: 4 });
+  const notes = proofSections(chat, { passage: '', before: '', after: '', summary: '' }, style).map((s) => s.text ?? s.items?.map((i) => i.text).join('\n') ?? '').join('\n');
+  const fixed = estimateTokens(head) + estimateTokens(notes);
+  // How much story comes before each message, in characters (a word is about 5.7 with its space).
+  const start = new Map<string, number>();
+  let at = 0;
+  for (const m of all) {
+    start.set(m.id, at);
+    at += activeSwipe(m).content.length;
+  }
+  const tokens = (words: number) => estimateTokens(' '.repeat(Math.round(words * 5.7)));
+  const summary = estimateTokens((chat.summary ?? []).map((p) => p.text).join('\n'));
+  return jobsCost('proofread', chat, batches.map((b) => {
+    const words = b.reduce((n, p) => n + p.words, 0);
+    const before = (start.get(b[0].messageId) ?? 0) + b[0].from;
+    const shown = Math.min(BEFORE_WORDS * 5.7, before);
+    return { prompt: fixed + tokens(shown / 5.7 + AFTER_WORDS + words) + (before > shown ? summary : 0) + 150, reply: replyRoom(words) };
+  }));
+}
+
+/**
+ * Proofreads every message (or only the AI's), up to about 1,500 words at a time, as cards.
+ * Messages checked before and unchanged since are skipped, so a stopped run picks up where it was.
+ */
 export async function proofreadStory(chatId: string, include: 'story' | 'all', fromStart = false) {
   const s = useStore.getState();
   const chat = s.chats.find((c) => c.id === chatId);
   if (!chat || s.storyProof?.running) return;
   const checked = fromStart ? {} : { ...(chat.proofChecked ?? {}) };
-  const msgs = (await messagesOf(chatId)).filter((m) => m.role !== 'system' && (include === 'all' || m.role === 'assistant') && activeSwipe(m).content.trim());
-  const todo = msgs.filter((m) => checked[m.id] !== textHash(activeSwipe(m).content));
-  const total = todo.length;
+  const batches = proofBatches(await messagesOf(chatId), include, checked);
+  const total = new Set(batches.flat().map((p) => p.messageId)).size;
   const show = (p: Partial<StoryProof>) => {
     const cur = useStore.getState().storyProof;
     useStore.setState({ storyProof: { chatId, done: 0, total, cards: 0, startedAt: Date.now(), running: true, ...cur, ...p } as StoryProof });
@@ -383,24 +497,26 @@ export async function proofreadStory(chatId: string, include: 'story' | 'all', f
   let cards = 0;
   let done = 0;
   try {
-    for (const m of todo) {
-      const text = activeSwipe(m).content;
-      const parts = proofChunks(text);
-      const pieces = parts.map((r) => text.slice(r.from, r.to));
-      for (const [i, r0] of parts.entries()) {
-        if (proofAbort.signal.aborted) throw new DOMException('Stopped', 'AbortError');
-        // A fix accepted meanwhile moves the text after it: find this part where it is now.
-        const now = activeSwipe((await messagesOf(chatId)).find((x) => x.id === m.id) ?? m).content;
-        const r = placeChunk(now, pieces[i], r0.from, i);
-        const step = `message ${done + 1} of ${total}${parts.length > 1 ? `, part ${i + 1} of ${parts.length}` : ''}`;
-        cards += await proofread(chatId, m.id, r, { thorough: true, signal: proofAbort.signal, label: `Proofreading the story (${step})`, step });
-        show({ cards });
+    for (const batch of batches) {
+      if (proofAbort.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      // A fix accepted meanwhile moves the text after it: find each part where it is now.
+      const now = await messagesOf(chatId);
+      const spans = batch.flatMap((p) => {
+        const m = now.find((x) => x.id === p.messageId);
+        return m ? [{ messageId: p.messageId, ...placeChunk(activeSwipe(m).content, p.text, p.from, p.n) }] : [];
+      });
+      const finished = batch.filter((p) => p.last);
+      const step = `${batch.length > 1 ? `messages ${done + 1} to ${done + batch.length}` : `message ${done + 1}`} of ${total}${batch.length === 1 && !(batch[0].n === 0 && batch[0].last) ? `, part ${batch[0].n + 1}` : ''}`;
+      cards += await proofreadSpans(chatId, spans, { thorough: true, signal: proofAbort.signal, label: `Proofreading the story (${step})`, step });
+      const after = await messagesOf(chatId);
+      for (const p of finished) {
+        const m = after.find((x) => x.id === p.messageId);
+        if (m) checked[p.messageId] = textHash(activeSwipe(m).content);
       }
-      checked[m.id] = textHash(activeSwipe((await messagesOf(chatId)).find((x) => x.id === m.id) ?? m).content);
-      done++;
-      show({ done });
+      done += finished.length;
+      show({ cards, done });
       // Saved as it goes, so closing the app or stopping keeps the progress.
-      await updateChat({ proofChecked: checked }, chatId);
+      if (finished.length) await updateChat({ proofChecked: checked }, chatId);
     }
     show({ running: false, note: total ? undefined : 'Every message was already checked and hasn\'t changed since.' });
   } catch (e) {

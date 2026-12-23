@@ -22,6 +22,8 @@ export async function importStoryFile(f: StoryFile, replace: (title: string) => 
   const chats = await repo.all('chats');
   const num = exists?.num ?? Math.max(0, ...chats.map((c) => c.num ?? 0)) + 1;
   const u = exists && !replace(exists.title) ? (copyOf(f.story, 'imported') as StoryUnit) : f.story;
+  // Kept first, so the import can be undone (Settings, Data).
+  await repo.keepForUndo([u.chat.id]);
   await repo.replaceStory({ ...u, chat: { ...u.chat, num: u === f.story ? num : Math.max(0, ...chats.map((c) => c.num ?? 0)) + 1 } });
   return u.chat.title;
 }

@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
+import { costLabel } from '../ai/jobs';
 import { countWords } from '../context/length';
 import { estimateTokens } from '../context/tokens';
-import { clearPrep, continuePrepare, hasCodex, importStory, markedTurns, piecesFor, prepareImported, stopPrepare, unfinished, usePrep, type StepId } from '../features/importStory';
+import { catchUpCost, clearPrep, continuePrepare, hasCodex, importStory, markedTurns, piecesFor, prepareImported, stopPrepare, unfinished, usePrep, type StepId } from '../features/importStory';
 import { chunkText, readSource } from '../features/extract';
 import { contextLimitFor, currentChat, selectChat, ui, useStore } from '../store/store';
 import { ExtractResults } from './panel/ExtractResults';
@@ -72,6 +73,9 @@ export function ImportStoryModal() {
   const codexParts = src ? chunkText(src.text).length : 0;
   // Roughly half the window's tokens in words stays word for word; the rest goes in ~4,000-word parts.
   const sumParts = Math.ceil(Math.max(0, total - limit / 2) / 4000);
+  // Paying per token: what each step costs, and all the ticked ones on the button.
+  const cost = useMemo(() => (src ? catchUpCost(here, src.text, sumParts) : undefined), [here, src, sumParts]);
+  const costAll = cost && [...steps].reduce((n, id) => n + (cost[id] ?? 0), 0);
 
   return (
     <Scrim close={close}>
@@ -147,11 +151,11 @@ export function ImportStoryModal() {
               </div>
               <p className="muted small">Cuts fall at scene breaks and chapter headings where possible. You can edit, split or delete messages afterwards like any other.</p>
               <b className="small">Then catch the app up on it</b>
-              <label className="switch small"><input type="checkbox" checked={steps.has('summary')} onChange={(e) => toggle('summary', e.target.checked)} /> Summarise the older parts, so the story model knows the whole story, not just the end <span className="muted">({sumParts ? `quick model, about ${sumParts} part${sumParts === 1 ? '' : 's'}` : 'probably not needed: it fits'})</span></label>
-              <label className="switch small"><input type="checkbox" checked={steps.has('setup')} onChange={(e) => toggle('setup', e.target.checked)} /> Suggest Background, tags and title from it <span className="muted">(one Helper call, as cards you accept)</span></label>
-              <label className="switch small"><input type="checkbox" checked={steps.has('codex')} onChange={(e) => toggle('codex', e.target.checked)} /> Find Codex entries in it <span className="muted">({codexParts} part{codexParts === 1 ? '' : 's'}, about a minute each{hasCodex(here) && into === 'current' ? '; this story already has a Codex, so only new people and new facts are listed' : ''})</span></label>
+              <label className="switch small"><input type="checkbox" checked={steps.has('summary')} onChange={(e) => toggle('summary', e.target.checked)} /> Summarise the older parts, so the story model knows the whole story, not just the end <span className="muted">({sumParts ? `quick model, about ${sumParts} part${sumParts === 1 ? '' : 's'}${costLabel(cost?.summary)}` : 'probably not needed: it fits'})</span></label>
+              <label className="switch small"><input type="checkbox" checked={steps.has('setup')} onChange={(e) => toggle('setup', e.target.checked)} /> Suggest Background, tags and title from it <span className="muted">(one Helper call, as cards you accept{costLabel(cost?.setup)})</span></label>
+              <label className="switch small"><input type="checkbox" checked={steps.has('codex')} onChange={(e) => toggle('codex', e.target.checked)} /> Find Codex entries in it <span className="muted">({codexParts} part{codexParts === 1 ? '' : 's'}, about a minute each{costLabel(cost?.codex)}{hasCodex(here) && into === 'current' ? '; this story already has a Codex, so only new people and new facts are listed' : ''})</span></label>
               <div className="row">
-                <button className="primary" disabled={busy || !pieces.length} onClick={() => void run()}>{busy ? 'Importing…' : `Import ${pieces.length} message${pieces.length === 1 ? '' : 's'}`}</button>
+                <button className="primary" disabled={busy || !pieces.length} onClick={() => void run()}>{busy ? 'Importing…' : `Import ${pieces.length} message${pieces.length === 1 ? '' : 's'}${costLabel(costAll)}`}</button>
                 <button className="ghost" onClick={() => setSrc(undefined)}>Back</button>
               </div>
             </>

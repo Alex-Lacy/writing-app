@@ -4,7 +4,7 @@ import { PINNED } from '../ai/budget';
 // full gets its own short summary, written from the original text. Parts stack like chapter
 // recaps; only when the parts themselves fill their budget are the oldest merged into one
 // "Earlier story" recap. Original messages are never deleted, only left out of the context.
-import { runJob } from '../ai/jobs';
+import { incomplete, runJob, type JobResult } from '../ai/jobs';
 import { countWords } from '../context/length';
 import { estimateTokens } from '../context/tokens';
 import { repo } from '../db/db';
@@ -68,10 +68,32 @@ export function needsSummary(chat: Chat, msgs: Message[]): boolean {
   return ctx.droppedIds.length > 0 || ctx.tokens.total > ctx.tokens.budget * SUMMARY_TRIGGER;
 }
 
+class UnfinishedSummary extends Error {}
+
+/**
+ * Runs a summary job, once more with double the room if it comes back empty or cut off. A summary
+ * takes the place of the story text it covers, so one that stops partway is never used.
+ */
+async function wholeSummary(run: (room: number) => Promise<JobResult>): Promise<string> {
+  let why: ReturnType<typeof incomplete>;
+  for (const room of [1, 2]) {
+    const res = await run(room);
+    why = incomplete(res);
+    if (!why) return res.text;
+  }
+  throw new UnfinishedSummary(`The summary came back ${why} twice, so it wasn't used and the messages stay in full. Try again, or pick another model for Auto-summary in Settings, Models.`);
+}
+
+const unlessUnfinished = (p: Promise<string>) => p.catch((e) => {
+  if (e instanceof UnfinishedSummary) return undefined;
+  throw e;
+});
+
+/** Summarises a stretch of messages. Fails rather than give back half a summary. */
 export async function writePart(chat: Chat, stretch: Message[], signal?: AbortSignal, watched?: boolean): Promise<SummaryPart> {
   const words = countWords(stretch.map(msgText).join(' '));
   const target = Math.min(350, Math.max(120, Math.round(words / 12)));
-  const res = await runJob({
+  const text = await wholeSummary((room) => runJob({
     job: 'summary',
     chat,
     label: 'Summarising older story',
@@ -80,12 +102,12 @@ export async function writePart(chat: Chat, stretch: Message[], signal?: AbortSi
     watched,
     messages: [],
     fit: notesFit({
-      head: SYSTEM, chat, codex: 'names', parts: SUMMARY_PARTS, reply: 900, replyFloor: 600,
+      head: SYSTEM, chat, codex: 'names', parts: SUMMARY_PARTS, reply: 900 * room, replyFloor: 600,
       material: { label: 'Story stretch to summarise', text: transcript(stretch), keep: PINNED, floor: 0 },
       task: `Summarise only the story stretch above in about ${target} words. The notes are context only: don't summarise them.`,
     }),
-  });
-  return { id: uid(), messageIds: stretch.map((m) => m.id), text: res.text, createdAt: Date.now() };
+  }));
+  return { id: uid(), messageIds: stretch.map((m) => m.id), text, createdAt: Date.now() };
 }
 
 /** Stories being summarised now: a reply that finishes meanwhile mustn't have the same stretch done twice. */
@@ -119,7 +141,6 @@ async function writeNext(chatId: string, opts: { force?: boolean }): Promise<tru
   // (Lasting details already went to the Codex through suggested updates when this text was new.)
   chat = useStore.getState().chats.find((c) => c.id === chatId) ?? chat;
   const part = await writePart(chat, stretch);
-  if (!part.text) return 'The model returned an empty summary.';
   const first = !chat.summary?.length;
   const [card] = await addSuggestions(chatId, [{ source: 'summary', target: { kind: 'summary', part }, before: '', after: part.text, reason: `Covers ${stretch.length} older messages (about ${countWords(stretch.map(msgText).join(' ')).toLocaleString()} words).` }]);
   // The first summary in a chat is reviewed; later ones apply quietly unless "always ask" is on.
@@ -149,27 +170,30 @@ export function mergePlan(parts: SummaryPart[], limit: number): { take: number; 
   return { take, words };
 }
 
-/** Merges the oldest parts into one "Earlier story" recap when the parts use too much room. */
+/**
+ * Merges the oldest parts into one "Earlier story" recap when the parts use too much room. When the
+ * recap comes back unfinished the parts stay as they are, and the next new part tries again.
+ */
 export async function mergeIfFull(chatId: string, watched?: boolean) {
   const chat = useStore.getState().chats.find((c) => c.id === chatId);
   const parts = chat?.summary ?? [];
   const p = chat && mergePlan(parts, contextLimitFor(chat));
   if (!chat || !p) return;
   const old = parts.slice(0, p.take);
-  const res = await runJob({
+  const text = await unlessUnfinished(wholeSummary((room) => runJob({
     job: 'summary',
     chat,
     label: 'Merging older summaries',
     watched,
-    maxTokens: Math.max(1200, p.words * 2),
+    maxTokens: Math.max(1200, p.words * 2) * room,
     temperature: 0.3,
     messages: [
       { role: 'system', content: SYSTEM },
       { role: 'user', content: `Merge these consecutive recaps into one recap of about ${p.words} words. Keep every name and every fact that could matter later; drop moment-to-moment detail.\n\n${old.map((x, i) => `## Part ${i + 1}\n${x.text}`).join('\n\n')}` },
     ],
-  });
-  if (!res.text) return;
-  const part: SummaryPart = { id: uid(), messageIds: old.flatMap((x) => x.messageIds), text: res.text, merged: true, createdAt: Date.now() };
+  })));
+  if (!text) return;
+  const part: SummaryPart = { id: uid(), messageIds: old.flatMap((x) => x.messageIds), text, merged: true, createdAt: Date.now() };
   const [card] = await addSuggestions(chatId, [{ source: 'summary', target: { kind: 'summary', part, replaces: old.map((x) => x.id) }, before: old.map((x) => x.text).join('\n\n'), after: part.text, reason: `Merged ${old.length} older summary parts to save room.` }]);
   await accept(card.id);
 }

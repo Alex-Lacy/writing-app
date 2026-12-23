@@ -1,12 +1,12 @@
 import { create } from 'zustand';
-import { normalizeChat, normalizeWriting, repo } from '../db/db';
+import { normalizeChat, normalizeWriting, repo, uncovered } from '../db/db';
 import { buildContext, textOf, writingBlocks, type BuildResult, type HistoryItem } from '../context/build';
 import { backstopCut, lengthBlocks } from '../context/length';
 import { scanText, CODEX_SHARE, codexBlocks, globalNotesBlocks, styleBlocks, tagsBlocks, summaryBlocks, triggeredEntries, canonBlocks, styleReminderBlocks } from '../context/codex';
 import { outlineBlocks, parseOutline } from '../context/outline';
 import { calibrate, currentCharsPerToken, estimateTokens, setCharsPerToken } from '../context/tokens';
 import { streamChat, type ProviderError, type WireMessage } from '../providers/openai';
-import { applySplit } from '../providers/thinkSplitter';
+import { applySplit, soundsLikeThinking } from '../providers/thinkSplitter';
 import { explainError, FEATHERLESS_MAX_REPLY, fetchPlan, fetchPrice, FLAT_CONTEXT, isFeatherless, isPayg, type Plan, priceOf, requestCost, tokenCost } from '../providers/billing';
 import { forgetLimits } from '../ai/fit';
 import { guessThinking } from '../providers/recommended';
@@ -215,7 +215,7 @@ async function doInit() {
     const c = b.chatId ? allChats.find((x) => x.id === b.chatId && x.codexId === b.id) : undefined;
     return c && b.name !== `${c.title} (story)` ? { ...b, name: `${c.title} (story)` } : b;
   });
-  set({ ready: true, settings: s, providers: provs, models, presets, codex: books, chats: sortChats(allChats), settingsOpen: !provs.some((p) => p.apiKey) });
+  set({ ready: true, settings: s, providers: provs, models, presets, codex: books, chats: sortChats(allChats), settingsOpen: get().ready ? get().settingsOpen : !provs.some((p) => p.apiKey) });
   // A reload (after a sync, an Undo or a restore) stays on the story that was open, if it's still there.
   const sorted = sortChats(allChats);
   const open = sorted.find((c) => c.id === get().currentChatId) ?? sorted[0];
@@ -366,9 +366,15 @@ export async function selectChat(id: string, reload = false) {
   const keepWriting = reload && !!get().streamingId && streamingChatId === id;
   if (get().streamingId && !keepWriting) stop();
   const mine = (selecting = Symbol('select'));
-  const [stored, suggestions, helperThreads] = await Promise.all([repo.messages(id), repo.byChat('suggestions', id), repo.byChat('helperThreads', id)]);
+  const [loaded, suggestions, helperThreads] = await Promise.all([repo.messages(id), repo.byChat('suggestions', id), repo.byChat('helperThreads', id)]);
   // Another story was picked while this one loaded: the later pick wins.
   if (selecting !== mine) return;
+  // Marked as summarised with no summary covering them (an old backup restored over newer text could
+  // leave that): sent in full again, or the model would never see them.
+  const chat = get().chats.find((c) => c.id === id);
+  const lost = new Set(chat ? uncovered(chat, loaded) : []);
+  const stored = lost.size ? loaded.map((m) => (lost.has(m) ? { ...m, condensed: undefined } : m)) : loaded;
+  for (const m of stored) if (!loaded.includes(m)) void repo.put('messages', m).catch(() => {});
   // Storage is up to SAVE_EVERY_MS behind a reply still streaming: keep the copy on screen.
   const live = keepWriting ? get().messages.find((m) => m.id === get().streamingId) : undefined;
   const messages = live ? (stored.some((m) => m.id === live.id) ? stored.map((m) => (m.id === live.id ? live : m)) : [...stored, live]) : stored;
@@ -509,7 +515,7 @@ export function buildFor(chat: Chat, msgs: Message[], opts: { continueLast?: boo
       ...(chat.stylesOff ? [] : styleReminderBlocks(s.settings.styles, chat.styleIds, chat.writing)),
       ...tagsBlocks(chat.tags),
       ...outlineBlocks(chat),
-      ...codexBlocks(hits),
+      ...codexBlocks(hits, isPayg(providerFor(modelFor(chat, s), s))),
       ...summaryBlocks(chat.summary),
       ...canonBlocks(chat.canon),
       ...lengthBlocks(chat.length),
@@ -545,9 +551,14 @@ export function thinkingExtra(chat: Chat, model: ModelEntry | undefined): Record
   };
 }
 
+/** Whether this model thought first the last time it was left on "Model default" ('1' or '0'), if it has been seen. */
+const thinksKey = (modelId: string) => `thinks:${modelId}`;
+const noteThinks = (modelId: string, thought: boolean) => save(thinksKey(modelId), thought ? '1' : '0');
+
 /**
- * Whether the reply will start with reasoning. Qwen and GLM hybrids think unless told not to;
- * other hybrids only when asked.
+ * Whether the reply will start with reasoning. Qwen and GLM hybrids think unless told not to (the
+ * small Qwen 3.5 models only when asked); other hybrids only when asked. On "Model default" what
+ * the model did last time counts for more than its name.
  */
 export function expectsThinking(chat: Chat, m: ModelEntry | undefined): boolean {
   const kind = m && (m.thinking ?? guessThinking(m.modelId));
@@ -555,7 +566,9 @@ export function expectsThinking(chat: Chat, m: ModelEntry | undefined): boolean 
   const mode = chat.thinking ?? 'default';
   if (kind === 'always') return true;
   if (mode === 'off') return false;
-  return mode !== 'default' || /qwen|qwq|glm/i.test(m.modelId);
+  if (mode !== 'default') return true;
+  const seen = saved(thinksKey(m.modelId));
+  return seen ? seen === '1' : /qwen|qwq|glm/i.test(m.modelId) && !/qwen3\.5-(?:0\.8|2|4|9)b/i.test(m.modelId);
 }
 
 /** Thinking models spend thousands of tokens reasoning before they write, so keep more room for them. */
@@ -647,6 +660,8 @@ interface GenOpts {
 
 /** Automatic pick-ups allowed for one reply before it waits for a tap on Continue. */
 const MAX_RESUMES = 5;
+/** Paying per token, each pick-up sends the whole story again: one by itself, then the person decides. */
+export const MAX_RESUMES_PAYG = 1;
 /** A reply waiting to pick up again once the app is back in front; any new reply cancels it. */
 let pendingResume: symbol | undefined;
 
@@ -692,7 +707,9 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     const idx = all.indexOf(resume);
     history = all.slice(0, idx);
     // The thinking that arrived before the cut stays on screen until new thinking replaces it.
-    target = { ...resume, swipes: resume.swipes.map((s, i) => (i === resume.activeSwipe ? { content: '', createdAt: s.createdAt, modelKey: model.key, reasoning: s.reasoning } : s)) };
+    // What the dropped tries cost stays too: the message shows the sum of them all.
+    const spent = (u: Swipe['usage']) => (u?.cost === undefined ? {} : { usage: { cost: u.cost, costEstimated: u.costEstimated } });
+    target = { ...resume, swipes: resume.swipes.map((s, i) => (i === resume.activeSwipe ? { content: '', createdAt: s.createdAt, modelKey: model.key, reasoning: s.reasoning, ...spent(s.usage) } : s)) };
     await putMessage(target);
   } else if (cont) {
     // Continue: send everything up to and including this reply, and append to its active version.
@@ -748,6 +765,32 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
 
   const si = target.activeSwipe;
   let swipe: Swipe = cont ? { ...target.swipes[si], finishReason: undefined, error: undefined } : target.swipes[si];
+  let startOffset = swipe.content.length; // the backstop only counts words written now
+  let hookOffset = opts.hookOffset ?? (resumeFresh ? 0 : startOffset);
+  /** This version's text as it was last put on screen. */
+  let shown = swipe.content;
+  /**
+   * The message as it is on screen now. A card accepted, a cliché fixed or an edit made while the
+   * reply was being written changed it there: that is taken over, and what the model wrote since
+   * goes on after it, instead of the reply putting the old wording back.
+   */
+  const keepEdits = (): Message => {
+    const now = get().messages.find((x) => x.id === target.id);
+    const live = now?.swipes[si];
+    if (!now || !live) return target;
+    if (live.ignored !== swipe.ignored) swipe = { ...swipe, ignored: live.ignored };
+    if (live.content === shown) return now;
+    const written = swipe.content;
+    const grew = live.content.length - shown.length;
+    let same = 0;
+    while (same < shown.length && shown[same] === live.content[same]) same++;
+    if (same < startOffset) startOffset = Math.max(0, startOffset + grew);
+    if (same < hookOffset) hookOffset = Math.max(0, hookOffset + grew);
+    // Usually the text only grew; it can also have got shorter (cut at the length limit).
+    const content = written.startsWith(shown) ? live.content + written.slice(shown.length) : live.content.slice(0, Math.max(0, live.content.length - (shown.length - written.length)));
+    swipe = { ...swipe, content };
+    return now;
+  };
   let lastPaint = 0;
   let trailing: ReturnType<typeof setTimeout> | undefined;
   const paint = (force = false) => {
@@ -760,14 +803,15 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     clearTimeout(trailing);
     trailing = undefined;
     lastPaint = now;
-    const t = { ...target, swipes: target.swipes.map((s, i) => (i === si ? swipe : s)) };
+    const base = keepEdits();
+    shown = swipe.content;
+    const t = { ...base, swipes: base.swipes.map((s, i) => (i === si ? swipe : s)) };
     target = t;
     set({ messages: get().messages.map((x) => (x.id === t.id ? t : x)) });
     if (now - lastSave >= SAVE_EVERY_MS) void save().catch(() => {});
   };
 
   const thinkExtra = thinkingExtra(chat, model);
-  const startOffset = swipe.content.length; // the backstop only counts words written now
   let softStopped = false;
   /** What this version had cost before (a Continue adds to it), and whether the server has reported this request. */
   const before = swipe.usage;
@@ -802,6 +846,20 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     }
   };
   let staleReasoning = resumeFresh && !!swipe.reasoning;
+  /** The reasoning so far is only assumed to be that (see StreamEvent). */
+  let guessing = false;
+  /**
+   * The reply ended early while its text was only assumed to be thinking. A model that answers
+   * straight away would be left with a blank message and its story folded away under Reasoning, so
+   * unless it is known to think, or the text reads like thinking, it counts as the story.
+   */
+  const settleGuess = () => {
+    const text = (swipe.reasoning ?? '').slice(startThoughts);
+    if (!guessing || swipe.content.trim() || !text.trim()) return;
+    const kind = model.thinking ?? guessThinking(model.modelId);
+    if (kind === 'always' || (chat.thinking ?? 'default') !== 'default' || saved(thinksKey(model.modelId)) === '1' || soundsLikeThinking(text)) return;
+    swipe = { ...swipe, content: text.trimStart(), reasoning: (swipe.reasoning ?? '').slice(0, startThoughts) || undefined };
+  };
   const runOnce = async (extra?: Record<string, unknown>) => {
     for await (const ev of streamChat(provider, model.modelId, ctx.messages as WireMessage[], params, abort!.signal, extra, !cont && expectsThinking(chat, model))) {
       bg.bump();
@@ -809,6 +867,7 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
         staleReasoning = false;
         swipe = { ...swipe, reasoning: '' };
       }
+      if (ev.type !== 'done') guessing = ev.type === 'reasoning' && !!ev.guess;
       if (ev.type === 'moved') {
         const r = applySplit({ content: swipe.content, reasoning: swipe.reasoning ?? '' }, { content: '', reasoning: '', moved: ev });
         swipe = { ...swipe, ...r };
@@ -832,6 +891,7 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
       } else if (ev.type === 'reasoning') swipe = { ...swipe, reasoning: (swipe.reasoning ?? '') + ev.text };
       else {
         swipe = { ...swipe, finishReason: ev.finishReason };
+        if (ev.thought !== undefined && (chat.thinking ?? 'default') === 'default') noteThinks(model.modelId, ev.thought);
         if (ev.usage?.prompt_tokens) {
           reported = true;
           swipe.usage = {
@@ -861,6 +921,7 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     } else await run();
   } catch (e) {
     const aborted = (e as Error).name === 'AbortError';
+    settleGuess();
     // A connection lost once the reply had started, or while the app was in the background, is
     // an interruption, not a rate limit (which fails at the start, with the app in front).
     const away = bg.wasHidden();
@@ -888,8 +949,7 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     await save();
     await updateChat({}, chat.id);
     if (Math.abs((get().settings.charsPerToken ?? 0) - currentCharsPerToken()) > 0.02) await saveSettings({ charsPerToken: currentCharsPerToken() });
-    const hookOffset = opts.hookOffset ?? (resumeFresh ? 0 : startOffset);
-    const willResume = dropped && (opts.resumes ?? 0) < MAX_RESUMES && chatExists();
+    const willResume = dropped && (opts.resumes ?? 0) < (isPayg(provider) ? MAX_RESUMES_PAYG : MAX_RESUMES) && chatExists();
     if (willResume) scheduleResume(target.id, chat.id, { resumes: (opts.resumes ?? 0) + 1, hookOffset, away: swipe.finishReason === 'interrupted-bg' });
     else if (!dropped && !swipe.error && swipe.content && chatExists()) for (const h of replyHooks) void Promise.resolve(h({ chatId: chat.id, message: target, newText: swipe.content.slice(hookOffset) })).catch((e) => console.warn('after-reply hook failed', e));
   }
@@ -938,6 +998,16 @@ export async function continueReply(id: string) {
 
 export function stop() {
   abort?.abort();
+}
+
+/** Another tab is taking over: ends the reply being written and waits until everything is saved. */
+export async function letGo() {
+  cancelResume();
+  cancelWait();
+  stop();
+  while (get().streamingId) await new Promise((r) => setTimeout(r, 50));
+  // Reads wait for the saves asked for before them, so once this answers they have landed.
+  await repo.get('messages', '');
 }
 
 export async function regenerate(id: string) {

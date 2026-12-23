@@ -91,14 +91,23 @@ export function triggeredEntries(books: CodexBook[], recentText: string, budgetT
   return { hits, dropped };
 }
 
-export function codexBlocks(hits: CodexHit[]): ContextBlock[] {
-  return hits.map((h, i) => ({
-    id: `codex-${h.entry.id}`,
-    label: `${h.entry.name} (${h.why})`,
-    text: `[${h.entry.name}: ${h.entry.text.trim()}]`,
-    placement: { kind: 'top', order: 20 + i / 1000 },
-    source: 'codex',
-  }));
+/**
+ * Codex entries as context. Normally all at the top. With `near` (paying per token), only the ones
+ * that are always on stay there; entries that come and go with their trigger words are sent close
+ * to the end instead. At the top, each new one would shift the whole story after it, which would
+ * then count as new text and be billed at the full price.
+ */
+export function codexBlocks(hits: CodexHit[], near = false): ContextBlock[] {
+  return hits.map((h, i) => {
+    const late = near && !h.entry.alwaysOn;
+    return {
+      id: `codex-${h.entry.id}`,
+      label: `${h.entry.name} (${h.why})`,
+      text: late ? `[Background note on ${h.entry.name}: ${h.entry.text.trim()}]` : `[${h.entry.name}: ${h.entry.text.trim()}]`,
+      placement: late ? { kind: 'near' } : { kind: 'top', order: 20 + i / 1000 },
+      source: 'codex',
+    };
+  });
 }
 
 export function globalNotesBlocks(notes: string | undefined, on: boolean | undefined): ContextBlock[] {

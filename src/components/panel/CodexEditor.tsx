@@ -23,35 +23,73 @@ function FolderSelect({ folders, value, onChange }: { folders: string[]; value: 
   );
 }
 
+/** The fields the editor changes; trigger words as typed. */
+type Fields = Pick<CodexEntry, 'name' | 'text' | 'alwaysOn' | 'priority' | 'folder'> & { keys: string };
+const fieldsOf = (e: CodexEntry): Fields => ({ name: e.name, text: e.text, alwaysOn: !!e.alwaysOn, priority: e.priority ?? 0, folder: normFolder(e.folder), keys: e.keys.join(', ') });
+/** An unsaved edit: only the fields that were changed, and what each one was before. */
+interface Unsaved { mine: Partial<Fields>; was: Partial<Fields> }
+function readDraft(draft: string, now: Fields): Unsaved {
+  if (!draft) return { mine: {}, was: {} };
+  const kept = JSON.parse(draft) as Unsaved | { d: CodexEntry; keys: string };
+  if ('mine' in kept) return kept;
+  // Kept by an older version of the app as a whole entry: what differs from the entry now is the edit.
+  const old = { ...fieldsOf(kept.d), keys: kept.keys };
+  return { mine: Object.fromEntries(Object.entries(old).filter(([k, v]) => v !== now[k as keyof Fields])), was: {} };
+}
+
 function EntryEditor({ bookId, folders, e, onDone: close }: { bookId: string; folders: string[]; e: CodexEntry; onDone: () => void }) {
   // Unsaved edits are kept as a draft, so switching tabs or reloading doesn't lose them.
   const [draft, setDraft] = useDraft(`codex:${e.id}`);
-  const kept = draft ? (JSON.parse(draft) as { d: CodexEntry; keys: string }) : undefined;
-  const d = kept?.d ?? e;
-  const keys = kept?.keys ?? e.keys.join(', ');
-  const setD = (next: CodexEntry) => setDraft(JSON.stringify({ d: next, keys }));
-  const setKeys = (k: string) => setDraft(JSON.stringify({ d, keys: k }));
+  const now = fieldsOf(e);
+  const { mine, was } = readDraft(draft, now);
+  const d = { ...now, ...mine };
+  const setD = (p: Partial<Fields>) => {
+    const before = Object.fromEntries(Object.keys(p).map((k) => [k, now[k as keyof Fields]]));
+    setDraft(JSON.stringify({ mine: { ...mine, ...p }, was: { ...before, ...was } } satisfies Unsaved));
+  };
+  // Changed elsewhere since this edit began (a suggestion was accepted, a sync): say so rather than
+  // quietly saving the old wording over it. Fields not touched here simply follow the entry.
+  const clash = (['name', 'keys', 'text'] as const).filter((k) => mine[k] !== undefined && was[k] !== undefined && was[k] !== now[k] && mine[k] !== now[k]);
+  const takeTheirs = () => {
+    const without = (f: Partial<Fields>) => Object.fromEntries(Object.entries(f).filter(([k]) => !clash.includes(k as never)));
+    const left = without(mine);
+    setDraft(Object.keys(left).length ? JSON.stringify({ mine: left, was: without(was) } satisfies Unsaved) : '');
+  };
   const onDone = () => { setDraft(''); close(); };
   const save = () => {
-    void upsertEntry(bookId, { ...d, name: d.name.trim() || 'Untitled', keys: keys.split(',').map((k) => k.trim()).filter(Boolean) });
+    const { keys, folder, name, ...rest } = mine;
+    void upsertEntry(bookId, {
+      ...e,
+      ...rest,
+      ...(name !== undefined ? { name: name.trim() || 'Untitled' } : {}),
+      ...(folder !== undefined ? { folder: folder || undefined } : {}),
+      ...(keys !== undefined ? { keys: keys.split(',').map((k) => k.trim()).filter(Boolean) } : {}),
+    });
     onDone();
   };
   return (
     <div className="cx-entry-edit">
-      <input value={d.name} onChange={(x) => setD({ ...d, name: x.target.value })} placeholder="Name (e.g. Mara Voss)" />
-      <input value={keys} onChange={(x) => setKeys(x.target.value)} placeholder="Trigger words, separated by commas (e.g. Mara, Voss, the detective)" />
-      <textarea rows={5} value={d.text} onChange={(x) => setD({ ...d, text: x.target.value })} placeholder="What the model should know when this comes up." />
+      <input value={d.name} onChange={(x) => setD({ name: x.target.value })} placeholder="Name (e.g. Mara Voss)" />
+      <input value={d.keys} onChange={(x) => setD({ keys: x.target.value })} placeholder="Trigger words, separated by commas (e.g. Mara, Voss, the detective)" />
+      <textarea rows={5} value={d.text} onChange={(x) => setD({ text: x.target.value })} placeholder="What the model should know when this comes up." />
       <div className="row">
-        <label className="switch small" title="Send this entry every time, whether or not its trigger words appear"><input type="checkbox" checked={!!d.alwaysOn} onChange={(x) => setD({ ...d, alwaysOn: x.target.checked })} /> Always on</label>
+        <label className="switch small" title="Send this entry every time, whether or not its trigger words appear"><input type="checkbox" checked={!!d.alwaysOn} onChange={(x) => setD({ alwaysOn: x.target.checked })} /> Always on</label>
         <label className="field num small" title="When too many entries match, higher priority ones are kept">
           <span>Priority</span>
-          <input type="number" step={1} value={d.priority ?? 0} onChange={(x) => setD({ ...d, priority: Number(x.target.value) || 0 })} />
+          <input type="number" step={1} value={d.priority ?? 0} onChange={(x) => setD({ priority: Number(x.target.value) || 0 })} />
         </label>
-        <FolderSelect folders={folders} value={normFolder(d.folder)} onChange={(f) => setD({ ...d, folder: f || undefined })} />
+        <FolderSelect folders={folders} value={normFolder(d.folder)} onChange={(f) => setD({ folder: f })} />
       </div>
       <p className="muted small">A trigger word written as /pattern/ is a regular expression.</p>
+      {clash.length > 0 && (
+        <div className="cx-clash small" role="alert">
+          <p>This entry changed after you started editing it. It now says:</p>
+          {clash.map((k) => <blockquote key={k}>{k === 'keys' ? `Trigger words: ${now.keys || 'none'}` : k === 'name' ? `Name: ${now.name}` : now.text || '(empty)'}</blockquote>)}
+          <button className="small ghost" onClick={takeTheirs}>Use that instead of my edit</button>
+        </div>
+      )}
       <div className="row">
-        <button className="small primary" onClick={save}>Save</button>
+        <button className="small primary" onClick={save}>{clash.length ? 'Save mine over it' : 'Save'}</button>
         <button className="small ghost" onClick={onDone}>Cancel</button>
         <span className="spacer" />
         <button className="small ghost" onClick={() => { if (confirm(`Delete "${e.name}"?`)) { void removeEntry(bookId, e.id); onDone(); } }}>Delete</button>

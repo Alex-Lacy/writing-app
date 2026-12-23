@@ -21,6 +21,13 @@ export type Placement =
    */
   | { kind: 'depth'; depth: number; mode: 'system' | 'inline' }
   /**
+   * Reference notes that come and go (Codex entries, paying per token). Close to the end, so the
+   * story above them stays word for word what was sent last time and is billed at the cheaper
+   * repeated-text rate: in front of the latest user message (before any Steering there), or just
+   * before the last reply when the history ends on one.
+   */
+  | { kind: 'near' }
+  /**
    * The very end: appended to the latest user message, or sent as a new user message if the
    * chat ends on a reply. The strongest spot for instructions that must be followed now.
    */
@@ -163,11 +170,14 @@ const mkPart = (source: Source, label: string, text: string, messageId?: string)
 });
 
 export function buildContext(input: BuildInput): BuildResult {
-  const top = input.blocks
+  // With no story yet there is no end to be near to: those go at the top like the rest.
+  const placed = input.history.length ? input.blocks : input.blocks.map((b) => (b.placement.kind === 'near' ? { ...b, placement: { kind: 'top' as const, order: 20 } } : b));
+  const top = placed
     .filter((b): b is ContextBlock & { placement: { kind: 'top'; order: number } } => b.placement.kind === 'top')
     .sort((a, b) => a.placement.order - b.placement.order);
-  const depthBlocks = input.blocks.filter((b) => b.placement.kind === 'depth');
-  const tailBlocks = input.blocks.filter((b) => b.placement.kind === 'tail');
+  const depthBlocks = placed.filter((b) => b.placement.kind === 'depth');
+  const nearBlocks = placed.filter((b) => b.placement.kind === 'near');
+  const tailBlocks = placed.filter((b) => b.placement.kind === 'tail');
 
   const topParts: Part[] = [
     ...(input.systemPrompt.trim() ? [mkPart('system', SOURCE_LABEL.system, input.systemPrompt.trim())] : []),
@@ -175,7 +185,7 @@ export function buildContext(input: BuildInput): BuildResult {
   ];
   const topText = topParts.map((p) => p.text).join('\n\n');
   const topTokens = topText ? estimateTokens(topText) + MESSAGE_OVERHEAD : 0;
-  const blockTokens = [...depthBlocks, ...tailBlocks].reduce((n, b) => n + estimateTokens(b.text) + MESSAGE_OVERHEAD + 8, 0);
+  const blockTokens = [...depthBlocks, ...nearBlocks, ...tailBlocks].reduce((n, b) => n + estimateTokens(b.text) + MESSAGE_OVERHEAD + 8, 0);
   const budget = input.contextLimit - input.maxTokens - input.safetyMargin;
   let room = budget - topTokens - blockTokens;
 
@@ -226,6 +236,22 @@ export function buildContext(input: BuildInput): BuildResult {
     } else {
       body.splice(idx, 0, { role: 'system', content: g.parts.map((p) => p.text).join('\n\n'), parts: g.parts });
     }
+  }
+
+  // Notes that come and go: before the text of the latest user message (and its Steering), else
+  // just before the last reply, so a reply is never answered by a turn made only of notes.
+  if (nearBlocks.length) {
+    const parts = nearBlocks.map((b) => mkPart(sourceOf(b), labelOf(b), b.text));
+    const last = body.length - 1;
+    if (body[last].role === 'user') {
+      let slot = body[last];
+      for (const part of [...parts].reverse()) slot = prepend(slot, part);
+      body[last] = slot;
+    } else if (body[last - 1]?.role === 'user') {
+      let slot = body[last - 1];
+      for (const part of parts) slot = append(slot, part);
+      body[last - 1] = slot;
+    } else body.splice(last, 0, { role: 'user', content: parts.map((p) => p.text).join('\n\n'), parts });
   }
 
   // Tail blocks: end of the latest user message, or a new user message after a reply.

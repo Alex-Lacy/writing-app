@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { pickableModels, jobModelName } from '../ai/jobs';
-import { applyRetcon, ignoreRetcon, noteFromChanges, retconScope, startRetcon, stopRetcon, undoRetcon, useRetcon } from '../features/retcon';
+import { costLabel, pickableModels, jobModelName } from '../ai/jobs';
+import { applyRetcon, ignoreRetcon, noteFromChanges, retconCost, retconScope, startRetcon, stopRetcon, undoRetcon, useRetcon } from '../features/retcon';
 import { currentChat, saveSettings, ui, useStore } from '../store/store';
 import { SuggestionCard } from './panel/SuggestionCard';
 import { unreject } from '../store/suggestions';
@@ -21,6 +21,8 @@ export function RetconModal() {
   const [note, setNote] = useDraft(chat ? `retcon:${chat.id}` : undefined);
   const [count, setCount] = useState(open?.fromId ? -1 : 10);
   const choices = useMemo(() => pickableModels(chat), [chat, models]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Paying per token: the price goes on the button. (`picked` is the model it would run on.)
+  const cost = useMemo(() => (open && chat ? retconCost(chat, retconScope(messages, count === -1 ? { fromId: open.fromId } : { count: count || undefined })) : undefined), [open, chat, messages, count, picked]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!open || !chat) return null;
   const scope = count === -1 ? { fromId: open.fromId } : { count: count || undefined };
   const n = retconScope(messages, scope).length;
@@ -70,7 +72,7 @@ export function RetconModal() {
           <div className="row">
             {run.running
               ? <button onClick={stopRetcon}>Stop</button>
-              : <button className="primary" disabled={!note.trim() || !n} onClick={() => void startRetcon(chat.id, note, scope)}>Find what to change ({n} message{n === 1 ? '' : 's'})</button>}
+              : <button className="primary" disabled={!note.trim() || !n} onClick={() => void startRetcon(chat.id, note, scope)}>Find what to change ({n} message{n === 1 ? '' : 's'}){costLabel(cost)}</button>}
             {run.running && <span className="muted small"><span className="spinner" /> Reading{run.total > 1 ? ` part ${Math.min(run.done + 1, run.total)} of ${run.total}` : ''}…</span>}
           </div>
           {run.error && run.chatId === chat.id && <p className="muted small">{run.error}</p>}

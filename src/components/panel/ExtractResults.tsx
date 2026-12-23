@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { addExtracted, closeExtract, resumeExtract, stopExtract, useExtract } from '../../features/extract';
+import { costLabel } from '../../ai/jobs';
+import { addExtracted, closeExtract, resumeCost, resumeExtract, stopExtract, useExtract } from '../../features/extract';
 import type { Chat } from '../../types';
 
 const PHASE: Record<string, string> = { sent: 'waiting for the model', busy: 'the model is busy, waiting', thinking: 'thinking', writing: 'writing entries' };
@@ -54,7 +55,7 @@ export function ExtractResults({ chat }: { chat: Chat }) {
       <div className="row">
         {left.length > 1 && <button className="small primary" disabled={run.running} onClick={() => void addExtracted(left.map((f) => f.entry.id))}>Add all {left.length}</button>}
         {run.running && run.found.length > 0 && <span className="muted small">You can add entries once it has read everything, or after Stop.</span>}
-        {!run.running && !!run.left && <button className="small" onClick={() => void resumeExtract()}>Resume ({run.left} part{run.left === 1 ? '' : 's'} left)</button>}
+        {!run.running && !!run.left && <button className="small" onClick={() => void resumeExtract()}>Resume ({run.left} part{run.left === 1 ? '' : 's'} left){costLabel(resumeCost(chat))}</button>}
         {!run.running && <button className="small ghost" onClick={closeExtract}>Close</button>}
       </div>
     </div>

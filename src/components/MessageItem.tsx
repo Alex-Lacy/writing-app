@@ -1,10 +1,10 @@
 import { memo, useMemo, useRef, useState } from 'react';
 import { renderMarkdown } from '../lib/markdown';
 import {
-  findModel,
+  currentChat, findModel, modelFor, providerFor,
   ui, continueReply, resumeReply, duplicateChat, deleteFrom, deleteMessage, deleteSwipe, editMessage, modelLabel, regenerate, swipe, useStore,
 } from '../store/store';
-import { money } from '../providers/billing';
+import { isPayg, money, priceOf, tokenCost } from '../providers/billing';
 import { activeSwipe, type Message } from '../types';
 import { ClicheChip, MessageCards, RewriteBox } from './MessageTools';
 import { useCliches, useHighlight } from './messageHooks';
@@ -26,6 +26,13 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
   const busy = useStore((s) => !!s.streamingId);
   const resuming = useStore((s) => !!s.resuming);
   const model = useStore((s) => findModel(activeSwipe(m).modelKey, s.models));
+  // Paying per token, a dropped reply isn't tried again for ever: what sending the story again costs.
+  const cutOff = !!activeSwipe(m).finishReason?.startsWith('interrupted');
+  const payg = useStore((s) => cutOff && isPayg(providerFor(modelFor(currentChat(s), s), s)));
+  const again = useStore((s) => {
+    const price = payg && s.lastContext ? priceOf(modelFor(currentChat(s), s)) : undefined;
+    return price ? tokenCost(price, s.lastContext!.tokens.total, 0) : 0;
+  });
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [copied, setCopied] = useState(false);
@@ -126,6 +133,7 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
       {sw.finishReason?.startsWith('interrupted') && !streaming && !resuming && (
         <div className="msg-note">
           {sw.finishReason === 'interrupted-bg' ? 'Interrupted when the app went to the background.' : 'The connection dropped before this reply finished.'}{' '}
+          {payg && <>Going on sends the story again{again ? `, which costs up to ${money(again)} plus what it writes` : ', at the usual cost'}.{' '}</>}
           <button className="small" disabled={busy} onClick={() => resumeReply(m.id)}>{sw.content.trim() ? 'Continue' : 'Try again'}</button>
         </div>
       )}

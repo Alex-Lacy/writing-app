@@ -270,6 +270,9 @@ details.section > summary { cursor: pointer; padding: 4px 0; }
 .cx-book { display: flex; flex-direction: column; gap: 6px; }
 .cx-entry { border: 1px solid var(--line); border-left: 4px solid var(--c-codex); border-radius: 6px; padding: 6px 8px; cursor: pointer; background: var(--bg); }
 .cx-entry.off { opacity: 0.55; }
+.cx-clash { border-left: 3px solid var(--accent); padding: 2px 8px; }
+.cx-clash p { margin: 0 0 4px; }
+.cx-clash blockquote { margin: 0 0 6px; color: var(--muted); white-space: pre-wrap; max-height: 10em; overflow: auto; }
 .cx-entry-edit { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--c-codex); border-radius: 6px; padding: 8px; }
 .cx-folder { display: flex; flex-direction: column; gap: 6px; }
 .cx-folder-head { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; border-radius: 6px; }

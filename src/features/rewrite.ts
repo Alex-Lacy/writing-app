@@ -2,7 +2,7 @@
 // always sees the story around the passage (text before and after it, the setup, the Codex
 // entries that come up there, and the summary of anything earlier), even when the passage is in
 // a part of the story that has already been summarised: the original messages are still stored.
-import { runJob } from '../ai/jobs';
+import { incomplete, runJob } from '../ai/jobs';
 import { triggeredEntries } from '../context/codex';
 import { countWords } from '../context/length';
 import { repo } from '../db/db';
@@ -34,8 +34,8 @@ export async function messagesOf(chatId: string) {
   return chatId === s.currentChatId ? s.messages : repo.messages(chatId);
 }
 
-/** The story around a passage, as one prompt block. */
-export async function storyAround(chat: Chat, messageId: string, from: number, to: number, o: { beforeWords?: number; afterWords?: number } = {}) {
+/** The story around a passage, as one prompt block. A passage running on into later messages ends at `end`. */
+export async function storyAround(chat: Chat, messageId: string, from: number, to: number, o: { beforeWords?: number; afterWords?: number; end?: { id: string; to: number } } = {}) {
   const beforeWords = o.beforeWords ?? BEFORE_WORDS;
   const afterWords = o.afterWords ?? AFTER_WORDS;
   const msgs = await messagesOf(chat.id);
@@ -52,8 +52,9 @@ export async function storyAround(chat: Chat, messageId: string, from: number, t
   // The oldest message taken in may be cut short: count it as not fully shown.
   if (countWords(before) > beforeWords && first < idx) first++;
   before = takeWords(before, beforeWords, true);
-  let after = content.slice(to);
-  for (let i = idx + 1; i < msgs.length && countWords(after) < afterWords; i++) after += `\n\n${label(msgs[i])}: ${activeSwipe(msgs[i]).content}`;
+  const last = o.end ? msgs.findIndex((m) => m.id === o.end!.id) : idx;
+  let after = o.end ? activeSwipe(msgs[last]).content.slice(o.end.to) : content.slice(to);
+  for (let i = last + 1; i < msgs.length && countWords(after) < afterWords; i++) after += `\n\n${label(msgs[i])}: ${activeSwipe(msgs[i]).content}`;
   after = takeWords(after, afterWords, false);
   // Summary parts for all the story that isn't shown in full above (no gap between the two).
   const earlierIds = new Set(msgs.slice(0, first).map((m) => m.id));
@@ -77,7 +78,7 @@ export async function rewritePassage(o: { chatId: string; messageId: string; fro
     chat,
     label: o.source === 'filter' ? 'Rewriting a cliché' : 'Rewriting',
     signal: o.signal,
-    maxTokens: Math.max(400, Math.round(countWords(a.passage) * 2.5)),
+    maxTokens: Math.max(800, Math.round(countWords(a.passage) * 4)),
     temperature: 0.7,
     messages: [
       // The passage goes last, right before the instruction: with it in the middle (tested live),
@@ -86,6 +87,8 @@ export async function rewritePassage(o: { chatId: string; messageId: string; fro
       { role: 'user', content: `# Story before the passage\n${a.before || '(start of story)'}\n\n# Story after the passage\n${a.after.trim() || '(end of story so far)'}\n\n# THE PASSAGE TO REWRITE\n<passage>\n${a.passage.trim()}\n</passage>\n\n# Instruction\n${o.feedback}\n\nWrite the new version of the passage now.` },
     ],
   });
+  const why = incomplete(res);
+  if (why) throw new Error(`The rewrite came back ${why}, so nothing was changed. Try again.`);
   const after = res.text.replace(/^\s*<\/?passage>|<\/?passage>\s*$/g, '').trim();
   if (!after || after === a.passage.trim()) return;
   const lead = a.passage.match(/^\s*/)![0];
@@ -124,7 +127,7 @@ export async function rewriteMessage(chatId: string, messageId: string, feedback
       job: 'rewrite',
       chat,
       label: 'Rewriting the message',
-      maxTokens: Math.max(800, Math.round(countWords(content) * 2.2)),
+      maxTokens: Math.max(1500, Math.round(countWords(content) * 4)),
       temperature: 0.8,
       onText: (t) => void write((m) => setText(m, t), false),
       messages: [
@@ -132,6 +135,18 @@ export async function rewriteMessage(chatId: string, messageId: string, feedback
         { role: 'user', content: `# Story before this message\n${a.before || '(start of story)'}\n\n# Story after it\n${a.after.trim() || '(nothing yet)'}\n\n# THE MESSAGE TO REWRITE\n<message>\n${content}\n</message>\n\n# Instruction\n${feedback}\n\nWrite the new version of the message now.` },
       ],
     });
+    const why = incomplete(res);
+    if (why === 'empty') throw new Error('The rewrite came back empty, so your message is as it was. Try again.');
+    if (why) {
+      // Half a message must not stand in for the whole one: the original shows again, with the
+      // unfinished version kept beside it.
+      await write((m) => {
+        const next = setText(m, res.text);
+        return { ...next, activeSwipe: m0.activeSwipe, swipes: next.swipes.map((x, i) => (i === slot ? { ...x, finishReason: res.finish } : x)) };
+      }, true);
+      useStore.setState({ error: 'The rewrite was cut off before the end, so your original is showing. The unfinished version is kept as the last one (the › arrow).' });
+      return;
+    }
     await write((m) => setText(m, res.text), true);
     await markSummaryStale(chatId, messageId);
   } catch (e) {

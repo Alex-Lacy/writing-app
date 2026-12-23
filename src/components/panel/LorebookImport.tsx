@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { importEntries, NotALorebook, parseLorebook, sameName, tidyEntries, type DuplicateMode, type ParsedLorebook } from '../../features/lorebook';
-import { readSource, startExtract, useExtract } from '../../features/extract';
+import { costLabel } from '../../ai/jobs';
+import { chunkText, extractCost, readSource, startExtract, useExtract } from '../../features/extract';
 import { ExtractResults } from './ExtractResults';
 import { ui, useStore } from '../../store/store';
 import type { Chat, CodexEntry } from '../../types';
@@ -20,6 +21,8 @@ export function LorebookImport({ chat }: { chat: Chat }) {
   const [show, setShow] = useState(false);
   const extractRun = useExtract((x) => x.run);
   const [paste, setPaste] = useState('');
+  const pasteCost = useMemo(() => (paste.trim() ? extractCost(chat, chunkText(paste.trim())) : undefined), [chat, paste]);
+  const [ready, setReady] = useState<{ source: string; text: string; parts: number; cost: number }>();
   const [failed, setFailed] = useState<File>();
   const anyFile = useRef<HTMLInputElement>(null);
   const [done, setDone] = useState<{ text: string; entries: CodexEntry[] }>();
@@ -58,19 +61,24 @@ export function LorebookImport({ chat }: { chat: Chat }) {
     if (file.current) file.current.value = '';
   };
 
-  const extract = async (source: string, text: Promise<string> | string) => {
+  /** Reads it straight away, unless it costs money and the price wasn't on the button: then it's shown first. */
+  const extract = async (source: string, text: Promise<string> | string, priced = false) => {
     setError('');
     setFailed(undefined);
+    setReady(undefined);
     try {
       const t = (await text).trim();
       if (!t) throw new Error('There is no text in that to read.');
-        setPaste('');
       setShow(true);
+      const cost = extractCost(chat, chunkText(t));
+      if (cost && !priced) return setReady({ source, text: t, parts: chunkText(t).length, cost });
+      setPaste('');
       void startExtract(chat.id, source, t);
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      if (anyFile.current) anyFile.current.value = '';
     }
-    if (anyFile.current) anyFile.current.value = '';
   };
 
   const toggle = (ids: string[], on: boolean) => {
@@ -133,7 +141,16 @@ export function LorebookImport({ chat }: { chat: Chat }) {
             <p className="muted small">A past story, notes, or another app's export (txt, md, json, html, docx, epub). The Helper reads it in parts, about a minute each, and lists entries to add.</p>
             <button className="small" onClick={() => anyFile.current?.click()}>Choose file…</button>
             <textarea rows={3} placeholder="…or paste text here" value={paste} onChange={(e) => setPaste(e.target.value)} />
-            {paste.trim() && <button className="small" onClick={() => void extract('Pasted text', paste)}>Extract</button>}
+            {paste.trim() && <button className="small" onClick={() => void extract('Pasted text', paste, true)}>Extract{costLabel(pasteCost)}</button>}
+          </div>
+        </div>
+      )}
+      {ready && (
+        <div className="card">
+          <p className="small"><b>{ready.source}</b> · {ready.parts} part{ready.parts === 1 ? '' : 's'}, about a minute each. You're paying per token, so here's the price before it starts.</p>
+          <div className="row">
+            <button className="small primary" onClick={() => void extract(ready.source, ready.text, true)}>Find entries in it{costLabel(ready.cost)}</button>
+            <button className="small ghost" onClick={() => setReady(undefined)}>Cancel</button>
           </div>
         </div>
       )}

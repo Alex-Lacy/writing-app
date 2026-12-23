@@ -122,7 +122,7 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
     if (p.type === 'codex-add' && p.name && p.text) {
       const hit = find(p.name);
       if (hit) {
-        if (hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys?.length ? keys : hit.e.keys } }, before: hit.e.text, after: p.text, reason: p.reason });
+        if (hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys?.length ? keys : hit.e.keys }, was: hit.e.keys }, before: hit.e.text, after: p.text, reason: p.reason });
       } else if (!pendingNames.has(p.name.toLowerCase())) {
         pendingNames.add(p.name.toLowerCase());
         const folder = typeof p.folder === 'string' ? p.folder : undefined;
@@ -131,7 +131,7 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
     } else if (p.type === 'codex-edit' && p.entry && p.text) {
       const hit = find(p.entry);
       if (!hit) skip(`an edit to "${p.entry}", which isn't in the Codex`);
-      else if (hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys?.length ? keys : hit.e.keys } }, before: hit.e.text, after: p.text, reason: p.reason });
+      else if (hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys?.length ? keys : hit.e.keys }, was: hit.e.keys }, before: hit.e.text, after: p.text, reason: p.reason });
     } else if (p.type === 'codex-remove' && p.entry) {
       const hit = find(p.entry);
       if (!hit) skip(`removing "${p.entry}", which isn't in the Codex`);

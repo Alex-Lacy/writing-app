@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { proofreadStory, stopStoryProofread, textHash } from '../features/proofread';
+import { costLabel } from '../ai/jobs';
+import { proofreadStory, proofStoryCost, stopStoryProofread, textHash } from '../features/proofread';
 import { LastProofThinking, ProofProgress } from './ProofProgress';
 import { activeSwipe } from '../types';
 import { compileStory, DEFAULT_COMPILE, download, fileName, toDocx, toPlainText, type CompileOptions } from '../features/compile';
@@ -70,6 +71,9 @@ function StoryProofSection({ include, onReview }: { include: CompileOptions['inc
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [run?.running]);
+  // Paying per token: what the run would cost, on the button before it's pressed.
+  const cost = useMemo(() => (chat && !run?.running ? proofStoryCost(chat, messages, include) : undefined), [chat, messages, include, run?.running]);
+  const costAgain = useMemo(() => (chat && !run?.running ? proofStoryCost(chat, messages, include, true) : undefined), [chat, messages, include, run?.running]);
   if (!chat) return null;
   const all = messages.filter((m) => m.role !== 'system' && (include === 'all' || m.role === 'assistant') && activeSwipe(m).content.trim());
   const left = all.filter((m) => chat.proofChecked?.[m.id] !== textHash(activeSwipe(m).content)).length;
@@ -79,7 +83,7 @@ function StoryProofSection({ include, onReview }: { include: CompileOptions['inc
       <summary><b>Proofread before publishing</b> <span className="muted small">{left ? `${left} of ${all.length} messages to check` : 'all messages checked'}</span></summary>
       <p className="muted small">
         Checks every message for typos, spelling, grammar, punctuation and continuity slips (names, facts, who is where) against your Codex and notes, and suggests fixes to match your Style modules, with the story around it for context.
-        Each message takes about a minute on the strong model, so a long story can take an hour; it runs in the background, so you can close this and keep reading.
+        Each request takes about a minute on the strong model, with short messages checked together with the ones after them, so a long story can take an hour; it runs in the background, so you can close this and keep reading.
         Fixes come as cards under each message and in Suggestions. Messages already checked and unchanged are skipped, so you can stop and carry on later.
       </p>
       {run && (
@@ -96,8 +100,8 @@ function StoryProofSection({ include, onReview }: { include: CompileOptions['inc
           <button onClick={stopStoryProofread}>Stop</button>
         ) : (
           <>
-            <button className="primary" disabled={!left} onClick={() => void proofreadStory(chat.id, include)}>{left < all.length && left ? `Carry on (${left} left)` : 'Proofread the whole story'}</button>
-            {left < all.length && <button className="ghost" onClick={() => confirm('Check every message again, including ones already checked?') && void proofreadStory(chat.id, include, true)}>Check everything again</button>}
+            <button className="primary" disabled={!left} onClick={() => void proofreadStory(chat.id, include)}>{left < all.length && left ? `Carry on (${left} left)` : 'Proofread the whole story'}{costLabel(cost)}</button>
+            {left < all.length && <button className="ghost" onClick={() => confirm('Check every message again, including ones already checked?') && void proofreadStory(chat.id, include, true)}>Check everything again{costLabel(costAgain)}</button>}
           </>
         )}
         {pending > 0 && <button className="ghost" onClick={onReview}>Review {pending} correction{pending === 1 ? '' : 's'}</button>}

@@ -202,7 +202,8 @@ export type SuggestionTarget =
   | { kind: 'canon' }
   | { kind: 'length'; value: string }
   | { kind: 'codex-add'; bookId: string; entry: CodexEntry }
-  | { kind: 'codex-edit'; bookId: string; entryId: string; entry: CodexEntry }
+  /** `was`: the entry's trigger words when the card was made, so ones the person changed since are kept. */
+  | { kind: 'codex-edit'; bookId: string; entryId: string; entry: CodexEntry; was?: string[] }
   | { kind: 'codex-remove'; bookId: string; entryId: string }
   /** Moves entries into a folder (the card's text is the folder; '' is no folder). */
   | { kind: 'codex-move'; moves: { bookId: string; entryId: string; name: string; from: string }[] }
