@@ -139,6 +139,7 @@ export function beginGame() {
 }
 
 // ---------- Setting up ----------
+// Someone is waiting to play, so these use the quick side-job model, without thinking first.
 
 const PLAYER_SHAPE = `{"name":"...","gender":"...","age":"...","role":"<class, job or place in the world>","look":"<1 or 2 sentences>","personality":"<1 sentence>","past":"<who they were and how they came to be here, 1 to 3 sentences>","abilities":"<1 to 3, with limits>","gear":"..."}`;
 /** Fills in the blanks of the character sheet to fit the game. */
@@ -147,7 +148,7 @@ export async function inventPlayer(chatId: string) {
   const rp = chat?.roleplay;
   if (!chat || !rp) return;
   const res = await runJob({
-    job: 'helper', chat, label: 'Filling in your character', maxTokens: 900, temperature: 0.9,
+    job: 'updates', watched: true, chat, label: 'Filling in your character', maxTokens: 900, temperature: 0.9,
     messages: [
       { role: 'system', content: `You make player characters for role-playing games. Keep everything the player already decided, and invent the rest so it fits the game: interesting, with a weakness as well as strengths, not all-powerful. The character is an adult. Reply with JSON only:\n${PLAYER_SHAPE}` },
       { role: 'user', content: `# The game\n${chat.writing.background.trim() || '(not described yet; assume a fantasy adventure)'}\n\n# Decided so far\n${playerSheet(rp.player) || '(nothing)'}\n\nFill in the rest.` },
@@ -211,7 +212,7 @@ export async function inventGame(chatId: string, idea: string) {
   if (!chat) return;
   const sheet = chat.roleplay && playerSheet(chat.roleplay.player);
   const res = await runJob({
-    job: 'helper', chat, label: 'Setting up your game', maxTokens: 3500, temperature: 0.8,
+    job: 'updates', watched: true, chat, label: 'Setting up your game', maxTokens: 3500, temperature: 0.8,
     messages: [
       { role: 'system', content: GAME },
       { role: 'user', content: `# The idea\n${idea.trim()}${sheet ? `\n\n# The player's character so far (keep all of it)\n${sheet}` : ''}` },
