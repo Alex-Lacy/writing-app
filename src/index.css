@@ -241,7 +241,10 @@ button.stop { background: var(--danger); color: #fff; border-color: var(--danger
 .wt-block p { margin: 4px 0 6px; }
 
 /* ---------- Phase 2: Story panel, cards, Codex, Helpers, Library ---------- */
-.panel-tabs { padding: 6px 8px; border-bottom: 1px solid var(--line); gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.panel-tab-row { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.tab-count { flex: none; min-width: 44px; min-height: 44px; padding: 0; background: none; border: none; }
+.tab-count .badge { margin: 0; }
+.panel-tabs { flex: 1; min-width: 0; padding: 6px 8px; gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .panel-tabs::-webkit-scrollbar { display: none; }
 .panel-tabs.more-right { mask-image: linear-gradient(to left, transparent, #000 36px); }
 .panel-tabs.more-left { mask-image: linear-gradient(to right, transparent, #000 36px); }
@@ -573,6 +576,10 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 /* Phones: while the message box is empty it stays on one row. In use (tapped, or holding words) the
    text gets the whole width, with the buttons and Length on a row underneath. */
 @media (max-width: 860px) {
+  .composer-opts { flex-wrap: nowrap; }
+  .composer-opts label, .composer-opts select { min-width: 0; }
+  .composer-opts.two { gap: 6px; }
+  .composer-opts.two label { gap: 4px; }
   .composer-wrap.in-use { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px calc(14px + env(safe-area-inset-bottom)); }
   .composer-wrap.in-use.folded { display: none; }
   .composer-wrap.in-use .composer { display: contents; }

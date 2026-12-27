@@ -88,6 +88,10 @@ const phone = async () => {
   const two = await p.evaluate(() => [...document.querySelectorAll('.composer-opts select')].map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.right <= innerWidth]; }));
   ok('Length and Thinking both fit and are readable', two.length === 2 && two.every(([w, fits]) => w > 80 && fits), JSON.stringify(two));
   await ta.fill('');
+  await ta.blur();
+  await p.waitForTimeout(100);
+  await p.screenshot({ path: '/tmp/phonebox-thinking-idle.png' });
+  ok('empty, with Thinking: no taller than without it', (await box(p, '.composer-wrap')).height <= idle.height + 1, String((await box(p, '.composer-wrap')).height));
   // ▤ reopens the last tab, also with suggestions waiting.
   await p.locator('.panel-btn').tap();
   await p.locator('.panel-tabs button:has-text("Codex")').tap();
@@ -101,6 +105,18 @@ const phone = async () => {
   await p.locator('.panel-btn').tap();
   ok('▤ opens the last tab while suggestions wait', (await p.locator('.panel-tabs .active').innerText()) === 'Codex');
   await p.locator('.panel-head button[title=Close]').tap();
+  // Roleplay adds a sixth tab, which pushes Suggestions off the row: its count stays in sight.
+  const rp = (on) => p.evaluate(async (v) => (await import('/src/features/roleplay.ts')).updateRoleplay({ on: v }), on);
+  await rp(true);
+  await p.evaluate(async () => (await import('/src/store/store.ts')).ui.openPanel('roleplay'));
+  await p.waitForTimeout(200);
+  await p.screenshot({ path: '/tmp/phonebox-count.png' });
+  const seen = await p.locator('.panel-tab-row .badge').evaluateAll((all) => all.some((e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === e; }));
+  ok('roleplay: the suggestions count is on screen', seen);
+  await p.locator('.tab-count').tap();
+  ok('tapping it opens Suggestions', (await p.locator('.panel-tabs .active').innerText()).startsWith('Suggestions') && !(await p.locator('.tab-count').count()));
+  await p.locator('.panel-head button[title=Close]').tap();
+  await rp(false);
   // 200% zoom on a phone is a 195px-wide page.
   await p.setViewportSize({ width: 195, height: 332 });
   for (const t of ['', 'Mara takes the map and runs.']) {
