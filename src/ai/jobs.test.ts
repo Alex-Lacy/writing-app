@@ -13,7 +13,7 @@ vi.mock('../providers/openai', async (orig) => ({
   },
 }));
 
-const { jobRunning, makeRoomForStory, parseJson, runJob, stopJob, storyStarted } = await import('./jobs');
+const { afterReply, jobRunning, makeRoomForStory, parseJson, runJob, stopJob, storyStarted } = await import('./jobs');
 const { useStore } = await import('../store/store');
 
 const says = (text: string) => async function* (): AsyncGenerator<StreamEvent> {
@@ -156,4 +156,18 @@ describe('paying per token', () => {
     await expect(run('helper')).rejects.toThrow(/out of Featherless credits/);
     expect(calls).toBe(1);
   });
+});
+
+it('work a reply cut short sits out the next few replies, in that story only', async () => {
+  let ran = 0;
+  const cut = async () => { ran++; throw Object.assign(new Error('aborted'), { name: 'AbortError' }); };
+  const fine = async () => { ran++; };
+  await expect(afterReply('updates', 'a', cut)).rejects.toThrow('aborted');
+  await afterReply('updates', 'b', fine);
+  await afterReply('summary', 'a', fine);
+  expect(ran).toBe(3);
+  for (let i = 0; i < 3; i++) await afterReply('updates', 'a', fine);
+  expect(ran).toBe(3);
+  await afterReply('updates', 'a', fine);
+  expect(ran).toBe(4);
 });

@@ -4,7 +4,7 @@ import { PINNED } from '../ai/budget';
 // full gets its own short summary, written from the original text. Parts stack like chapter
 // recaps; only when the parts themselves fill their budget are the oldest merged into one
 // "Earlier story" recap. Original messages are never deleted, only left out of the context.
-import { incomplete, runJob, type JobResult } from '../ai/jobs';
+import { afterReply, incomplete, runJob, type JobResult } from '../ai/jobs';
 import { countWords } from '../context/length';
 import { estimateTokens } from '../context/tokens';
 import { repo } from '../db/db';
@@ -233,5 +233,7 @@ replyHooks.push(async ({ chatId }) => {
   const chat = useStore.getState().chats.find((c) => c.id === chatId);
   if (!chat || chat.autoSummary === false) return;
   // A long story can need a few parts at once; stop after three.
-  for (let i = 0; i < 3; i++) if ((await summariseNext(chatId)) !== true) break;
+  await afterReply('summary', chatId, async () => {
+    for (let i = 0; i < 3; i++) if ((await summariseNext(chatId)) !== true) break;
+  });
 });

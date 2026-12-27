@@ -2,6 +2,7 @@
 // Streams a reply with a <think> block, and echoes the last message + context size.
 import http from 'node:http';
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS' };
+let busyTries = 0;
 let lastBody = null;
 const ntfy = {};
 const listeners = [];
@@ -70,6 +71,11 @@ http.createServer(async (req, res) => {
       res.writeHead(400, { ...cors, 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ error: { message: `Maximum context length for model '${j.model}' allowed on your plan is 9000 tokens. Your prompt has ${prompt} tokens plus max_tokens=${j.max_tokens} = ${prompt + j.max_tokens} total.` } }));
     }
+  }
+  // BUSYPLAN: the first try is refused the way Featherless does while another request holds the plan's slots.
+  if (String(last.content).includes('BUSYPLAN') && (busyTries = (busyTries + 1) % 2)) {
+    res.writeHead(429, { ...cors, 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: { message: "Your plan's concurrency limit is reached. Wait for in-flight requests to finish, or upgrade for more concurrency.", code: 'concurrency_limit_exceeded' } }));
   }
   // OVERTHINK: with thinking on, reasons on and on; with it off, answers at once.
   if (String(last.content).includes('OVERTHINK')) {

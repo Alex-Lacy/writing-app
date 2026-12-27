@@ -18,6 +18,7 @@ const keyboardUp = () => !!window.visualViewport && window.innerHeight - window.
 export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null> }) {
   const streaming = useStore((s) => !!s.streamingId);
   const waiting = useStore((s) => s.waiting);
+  const busyWait = useStore((s) => s.busyWait);
   const resuming = useStore((s) => s.resuming);
   const folded = useStore((s) => s.composerHidden);
   // Folded away by itself because the reader is scrolling through the story (phones). Not saved.
@@ -213,7 +214,7 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
         ref={ta}
         value={text}
         rows={1}
-        placeholder={waiting ?? resuming ?? (streaming ? 'Writing…' : playing ? 'What do you do?' : narrow ? 'Write the next part…' : 'Write the next part, or send empty to let the AI go on')}
+        placeholder={waiting ?? resuming ?? busyWait ?? (streaming ? 'Writing…' : playing ? 'What do you do?' : narrow ? 'Write the next part…' : 'Write the next part, or send empty to let the AI go on')}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {
           const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));

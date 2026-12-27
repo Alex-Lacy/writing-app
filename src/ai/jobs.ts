@@ -136,7 +136,7 @@ async function waitForStoryReply(signal?: AbortSignal) {
 }
 
 /** A pause that ends early when `signal` aborts. */
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((res) => {
     if (signal?.aborted) return res();
     const done = () => {
@@ -164,6 +164,27 @@ export async function makeRoomForStory(cancelled: () => boolean = () => false): 
 /** The story reply has started (or failed to); jobs may queue behind it again. */
 export function storyStarted() {
   storyWaiting = false;
+}
+/** Automatic work a reply cut short, by story: how many more replies it sits out. */
+const sitsOut = new Map<string, number>();
+const SIT_OUT = 3;
+/**
+ * Runs automatic work that follows a reply. If the next reply cuts it short it skips the few after
+ * that: someone answering quickly would otherwise have it started and dropped after every reply,
+ * and Featherless keeps a dropped request's slots taken for 10 to 20 seconds. What it had to read
+ * is still there for the next try.
+ */
+export async function afterReply(what: 'updates' | 'summary', chatId: string, work: () => Promise<unknown>): Promise<void> {
+  const key = `${what}:${chatId}`;
+  const left = sitsOut.get(key) ?? 0;
+  if (left > 0) return void sitsOut.set(key, left - 1);
+  sitsOut.delete(key);
+  try {
+    await work();
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') sitsOut.set(key, SIT_OUT);
+    throw e;
+  }
 }
 export const jobRunning = () => running?.job;
 

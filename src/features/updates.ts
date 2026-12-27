@@ -1,7 +1,7 @@
 // Suggested updates: after enough new story, a quick model proposes changes to the Codex and
 // Background (a new character, a fact that changed, an entry that's out of date) as cards.
 import { notesFit, UPDATES_PARTS } from './helperContext';
-import { parseJson, runJob } from '../ai/jobs';
+import { afterReply, parseJson, runJob } from '../ai/jobs';
 import { countWords, LENGTH_ORDER, type LengthBucket } from '../context/length';
 import { repo } from '../db/db';
 import { normFolder } from '../context/folders';
@@ -212,6 +212,6 @@ replyHooks.push(async ({ chatId, newText }) => {
   const every = chat.updatesEvery ?? DEFAULT_UPDATES_EVERY;
   if (every <= 0) return;
   const words = (chat.wordsSinceCheck ?? 0) + countWords(newText);
-  if ((every === 1 || words >= every) && !checking.has(chatId)) await checkForUpdates(chatId);
+  if ((every === 1 || words >= every) && !checking.has(chatId)) await afterReply('updates', chatId, () => checkForUpdates(chatId));
   else await updateChat({ wordsSinceCheck: words }, chatId);
 });

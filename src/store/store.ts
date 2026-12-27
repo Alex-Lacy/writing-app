@@ -8,7 +8,7 @@ import { outlineBlocks, parseOutline } from '../context/outline';
 import { calibrate, currentCharsPerToken, estimateTokens, setCharsPerToken } from '../context/tokens';
 import { streamChat, type ProviderError, type WireMessage } from '../providers/openai';
 import { applySplit, soundsLikeThinking } from '../providers/thinkSplitter';
-import { explainError, FEATHERLESS_MAX_REPLY, fetchPlan, fetchPrice, FLAT_CONTEXT, isFeatherless, isPayg, type Plan, priceOf, requestCost, tokenCost } from '../providers/billing';
+import { creditsGone, explainError, FEATHERLESS_MAX_REPLY, fetchPlan, fetchPrice, FLAT_CONTEXT, isFeatherless, isPayg, type Plan, priceOf, requestCost, tokenCost } from '../providers/billing';
 import { forgetLimits } from '../ai/fit';
 import { guessThinking } from '../providers/recommended';
 import {
@@ -17,7 +17,7 @@ import {
 } from '../types';
 import { uid } from '../lib/id';
 import { holdBusyLock, isNetworkDrop, watchBackground, whenForegroundAndOnline } from '../lib/background';
-import { jobRunning, makeRoomForStory, storyStarted } from '../ai/jobs';
+import { jobRunning, makeRoomForStory, sleep, storyStarted } from '../ai/jobs';
 import { STARTER_STYLES } from '../features/starters';
 
 type Panel = 'none' | 'chat-settings';
@@ -67,6 +67,8 @@ interface State {
   importOpen: boolean;
   /** Shown while a reply waits for a Helper or Proofread job to finish. */
   waiting?: string;
+  /** The service refused the reply for now (another request holds the plan's allowance); it is asked again shortly. */
+  busyWait?: string;
   /** A reply's connection dropped (usually the app went to the background); it picks up again once back. */
   resuming?: string;
   /** Text to put in the message box (a suggested action to edit before sending). */
@@ -667,6 +669,8 @@ interface GenOpts {
   hookOffset?: number;
 }
 
+/** Pauses before asking again when the service is busy: 30 seconds in all. */
+const BUSY_WAITS = [4000, 6000, 8000, 12000];
 /** Automatic pick-ups allowed for one reply before it waits for a tap on Continue. */
 const MAX_RESUMES = 5;
 /** Paying per token, each pick-up sends the whole story again: one by itself, then the person decides. */
@@ -870,7 +874,22 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     if (kind === 'always' || (chat.thinking ?? 'default') !== 'default' || saved(thinksKey(model.modelId)) === '1' || soundsLikeThinking(text)) return;
     swipe = { ...swipe, content: text.trimStart(), reasoning: (swipe.reasoning ?? '').slice(0, startThoughts) || undefined };
   };
+  // Refused because the plan's allowance is still taken (Featherless frees a stopped request's
+  // slots only after 10 to 20 seconds): wait and ask again before calling it a failure.
   const runOnce = async (extra?: Record<string, unknown>) => {
+    for (let i = 0; ; i++) {
+      try {
+        return await sendOnce(extra);
+      } catch (e) {
+        if ((e as ProviderError).status !== 429 || i >= BUSY_WAITS.length || myAbort.signal.aborted || (await creditsGone(e, provider))) throw e;
+        set({ busyWait: `Waiting for ${provider.name}…` });
+        await sleep(BUSY_WAITS[i], myAbort.signal);
+        set({ busyWait: undefined });
+        if (myAbort.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+      }
+    }
+  };
+  const sendOnce = async (extra?: Record<string, unknown>) => {
     for await (const ev of streamChat(provider, model.modelId, ctx.messages as WireMessage[], params, abort!.signal, extra, !cont && expectsThinking(chat, model))) {
       bg.bump();
       if (staleReasoning && (ev.type === 'reasoning' || ev.type === 'moved')) {

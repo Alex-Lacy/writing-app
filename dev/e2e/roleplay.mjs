@@ -4,7 +4,7 @@
 import { chromium } from 'playwright-core';
 const b = await chromium.launch({ executablePath: process.env.CHROME });
 const p = await b.newPage({ viewport: { width: 1360, height: 900 } });
-const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && errs.push(m.text().slice(0, 200)));
+const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => m.type() === 'error' && !m.text().includes('status of 429') && errs.push(m.text().slice(0, 200)));
 const ok = (what, yes) => { console.log(yes ? 'ok  ' : 'FAIL', what); if (!yes) process.exitCode = 1; };
 await p.goto('http://127.0.0.1:5173');
 await p.waitForSelector('.modal');
@@ -54,6 +54,12 @@ ok('missing blocks are written after', (await p.locator('.rp-status[open] > summ
 await p.getByRole('button', { name: 'Other actions' }).click();
 await p.waitForSelector('.rp-choice:has-text("I sing.")');
 
+await p.locator('.composer textarea').fill('BUSYPLAN I look around.');
+await p.getByRole('button', { name: 'Send', exact: true }).click();
+await p.waitForSelector('.msg-last:has-text("Waiting for")');
+await p.waitForFunction(() => document.querySelectorAll('.rp-choice').length === 3 && !document.querySelector('.stop'), null, { timeout: 15000 });
+ok('a busy service is asked again by itself', await p.locator('.error-bar').count() === 0);
+
 await p.locator('.rp-status[open]').getByRole('button', { name: 'Edit status' }).click();
 const ta = p.getByLabel('Status', { exact: true });
 await ta.fill((await ta.inputValue()).replace(/HP \d+/, 'HP 42'));
@@ -79,7 +85,7 @@ ok('a saved character comes into another game', await p.locator('.rp-portrait im
 await p.reload();
 await p.locator('.chat-item').nth(1).click();
 await p.waitForSelector('.rp-ending-title');
-ok('all of it survives a reload', await p.locator('.msg-assistant .rp-status').count() === 4);
+ok('all of it survives a reload', await p.locator('.msg-assistant .rp-status').count() === 5);
 
 await p.setViewportSize({ width: 390, height: 844 });
 await p.locator('.panel-head .icon').last().click();

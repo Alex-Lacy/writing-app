@@ -35,6 +35,7 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
     const price = payg && s.lastContext ? priceOf(modelFor(currentChat(s), s)) : undefined;
     return price ? tokenCost(price, s.lastContext!.tokens.total, 0) : 0;
   });
+  const busyWait = useStore((s) => (s.streamingId === m.id ? s.busyWait : undefined));
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [copied, setCopied] = useState(false);
@@ -108,6 +109,8 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
           <div className="reasoning-body">{sw.reasoning}</div>
         </details>
       )}
+
+      {busyWait && <p className="muted small" role="status"><span className="spinner" /> {busyWait}</p>}
 
       {endingName && <div className="rp-ending-title">Ending: {endingName}</div>}
 
