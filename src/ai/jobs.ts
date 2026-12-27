@@ -174,17 +174,44 @@ const SIT_OUT = 3;
  * and Featherless keeps a dropped request's slots taken for 10 to 20 seconds. What it had to read
  * is still there for the next try.
  */
-export async function afterReply(what: 'updates' | 'summary', chatId: string, work: () => Promise<unknown>): Promise<void> {
+export async function afterReply(what: 'updates' | 'summary', chatId: string, work: (mustFinish: boolean) => Promise<unknown>): Promise<void> {
   const key = `${what}:${chatId}`;
+  const s = useStore.getState();
+  const chat = s.chats.find((c) => c.id === chatId);
+  if (chat?.roleplay?.on && !isPayg(providerFor(modelFor(chat, s), s))) return whenPlayPauses(key, work);
   const left = sitsOut.get(key) ?? 0;
   if (left > 0) return void sitsOut.set(key, left - 1);
   sitsOut.delete(key);
   try {
-    await work();
+    await work(false);
   } catch (e) {
     if ((e as Error).name === 'AbortError') sitsOut.set(key, SIT_OUT);
     throw e;
   }
+}
+/** Roleplay: how long nobody has to have played before automatic work starts, and the replies it waits at most. */
+export const PLAY_PAUSE_MS = 90_000;
+const MOST_HELD = 8;
+const held = new Map<string, { replies: number; timer?: ReturnType<typeof setTimeout> }>();
+/**
+ * In a game the next move often comes seconds after a reply, and would have to wait for the work
+ * to clear. So it starts once play pauses; in a game that doesn't pause, every eighth reply, and
+ * then the next move waits for it, so that notes and summaries don't fall behind for good.
+ */
+async function whenPlayPauses(key: string, work: (mustFinish: boolean) => Promise<unknown>): Promise<void> {
+  const h = held.get(key) ?? { replies: 0 };
+  clearTimeout(h.timer);
+  if (++h.replies >= MOST_HELD) {
+    held.delete(key);
+    return void (await work(true));
+  }
+  h.timer = setTimeout(() => {
+    if (useStore.getState().streamingId || storyWaiting) return; // the reply being written asks again
+    work(false).then(() => { if (held.get(key) === h) held.delete(key); }, (e) => {
+      if ((e as Error).name !== 'AbortError') console.warn('after-reply work failed', e);
+    });
+  }, PLAY_PAUSE_MS);
+  held.set(key, h);
 }
 export const jobRunning = () => running?.job;
 

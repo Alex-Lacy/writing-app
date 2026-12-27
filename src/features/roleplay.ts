@@ -2,7 +2,7 @@
 // them, filling in the player's character, and setting up a whole game from a sentence. (What the
 // story model is told, and reading its blocks back, is in context/roleplay.ts.)
 import { incomplete, parseJson, runJob } from '../ai/jobs';
-import { blocksAsk, newRoleplay, playerSheet, splitReply, statusUsable, statValues, tidyStatus, turnsIn, viewReply } from '../context/roleplay';
+import { blocksAsk, endingsToJudge, newRoleplay, playerSheet, splitReply, statusUsable, statValues, tidyStatus, turnsIn, viewReply, withEnding } from '../context/roleplay';
 import { repo } from '../db/db';
 import { currentChat, isPhone, newChat, replyHooks, send, stop, ui, updateChat, useStore, generate } from '../store/store';
 import { activeSwipe, type Chat, type Message, type Roleplay, type Swipe } from '../types';
@@ -110,13 +110,48 @@ export async function editStatus(messageId: string, status: string) {
   await saveSwipe(m, m.activeSwipe, { content: prose, choices, status: status.trim() || undefined });
 }
 
+/** Turns between looks at whether an ending has been reached. */
+const JUDGE_EVERY = 3;
+const JUDGE = `You check whether things have happened in a role-playing game's story. For each numbered condition, answer yes only if all of it has clearly happened in the story you are given: not planned, hinted at, attempted or about to. Reply with JSON only: {"happened":[<numbers of the conditions that have>]}, or {"happened":[]}.`;
+
+/** Marks endings whose conditions the story has met on the reply's status, so they are offered. */
+export async function judgeEndings(messageId: string): Promise<void> {
+  const { messages } = useStore.getState();
+  const chat = currentChat();
+  const rp = chat?.roleplay;
+  const upTo = messages.slice(0, messages.findIndex((m) => m.id === messageId) + 1);
+  const m = upTo.at(-1);
+  if (!chat || !rp?.on || !m) return;
+  const open = endingsToJudge(rp, upTo);
+  if (!open.length) return;
+  const story = upTo.map((x) => `${x.role === 'user' ? 'Player' : 'Story'}: ${viewReply(activeSwipe(x)).prose}`).join('\n\n');
+  const earlier = chat.summary?.map((p) => p.text).join('\n\n');
+  const res = await runJob({
+    // The next move waits for this short check: stopping it would hold the plan's slots just as long.
+    job: 'updates', watched: true, chat, label: 'Looking for an ending', maxTokens: 200, temperature: 0,
+    messages: [
+      { role: 'system', content: JUDGE },
+      { role: 'user', content: `${playerSheet(rp.player) ? `# The player's character\n${playerSheet(rp.player)}\n\n` : ''}${earlier ? `# Earlier, in short\n${earlier.slice(-6000)}\n\n` : ''}# The story\n${story.slice(-32_000)}\n\n# Conditions\n${open.map((e, i) => `${i + 1}. ${e.when!.trim()}`).join('\n')}` },
+    ],
+  });
+  const got = parseJson<{ happened?: unknown }>(res.text)?.happened;
+  const names = open.filter((_, i) => Array.isArray(got) && got.map(Number).includes(i + 1)).map((e) => e.name.trim());
+  const now = useStore.getState().messages.find((x) => x.id === messageId);
+  // Rewritten, swiped or deleted meanwhile: that was about another version.
+  if (!names.length || !now || now.activeSwipe !== m.activeSwipe || activeSwipe(now).content !== activeSwipe(m).content) return;
+  await saveSwipe(now, now.activeSwipe, { status: withEnding(activeSwipe(now).status ?? '', names) });
+}
+
 replyHooks.push(async ({ chatId, message }) => {
   const sw = activeSwipe(message);
   // Stopped by hand: the person has something else in mind; the card offers a button instead.
   if (useStore.getState().currentChatId !== chatId || !chatById(chatId)?.roleplay?.on || sw.ending || sw.finishReason === 'stopped' || sw.finishReason === 'length') return;
-  await fillBlocks(message.id, 'missing').catch((e) => {
+  try {
+    await fillBlocks(message.id, 'missing');
+    if (turnsIn(useStore.getState().messages) % JUDGE_EVERY === 0) await judgeEndings(message.id);
+  } catch (e) {
     if ((e as Error).name !== 'AbortError') console.warn('roleplay blocks', e);
-  });
+  }
 });
 
 // ---------- Playing ----------
@@ -169,7 +204,7 @@ Reply with JSON only:
 "player":${PLAYER_SHAPE},
 "stats":[{"name":"<one or two words>","icon":"<one emoji>","min":0,"max":100,"start":50,"rule":"<what makes it rise and fall>"}],
 "endings":[{"name":"...","rarity":"N, R, SR or SSR","when":"<what has to have happened in the story>","turn":<earliest turn, or 0>,"stats":[{"stat":"<a stat's name>","op":">= or <=","value":60}],"epilogue":"<how it plays out, 1 sentence>","secret":<true for at most one>}]}
-Use 3 to 5 stats and 3 to 5 endings.`;
+Use 3 to 5 stats and 3 to 5 endings. Give characters fresh names that fit the world, not the stock fantasy ones (no Elara, Lyra, Kael or Seraphina).`;
 
 /** A game to put into a story. */
 export interface GameSetup extends Pick<Roleplay, 'stats' | 'endings'> { title: string; background: string; opening: string; tags: string[]; player?: unknown }

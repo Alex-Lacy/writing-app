@@ -561,3 +561,4 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 @media (max-width: 860px), (pointer: coarse) { .rp-tools button, .rp-item-edit > button.link { min-height: 44px; font-size: 13px; } .rp-choice > .icon { min-width: 44px; } }
 .rp-begin p { margin: 0 0 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rp-why { font-size: 13px; color: var(--rp-soft); }

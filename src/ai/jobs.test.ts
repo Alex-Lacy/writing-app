@@ -13,7 +13,7 @@ vi.mock('../providers/openai', async (orig) => ({
   },
 }));
 
-const { afterReply, jobRunning, makeRoomForStory, parseJson, runJob, stopJob, storyStarted } = await import('./jobs');
+const { afterReply, PLAY_PAUSE_MS, jobRunning, makeRoomForStory, parseJson, runJob, stopJob, storyStarted } = await import('./jobs');
 const { useStore } = await import('../store/store');
 
 const says = (text: string) => async function* (): AsyncGenerator<StreamEvent> {
@@ -170,4 +170,27 @@ it('work a reply cut short sits out the next few replies, in that story only', a
   expect(ran).toBe(3);
   await afterReply('updates', 'a', fine);
   expect(ran).toBe(4);
+});
+
+it('in a game, waits until play pauses, and finishes regardless after eight replies', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  useStore.setState({ chats: [{ id: 'g', roleplay: { on: true } } as never] });
+  try {
+    const runs: boolean[] = [];
+    const work = async (mustFinish: boolean) => { runs.push(mustFinish); };
+    await afterReply('updates', 'g', work);
+    await vi.advanceTimersByTimeAsync(PLAY_PAUSE_MS - 1000);
+    await afterReply('updates', 'g', work); // played on: the wait starts again
+    await vi.advanceTimersByTimeAsync(PLAY_PAUSE_MS - 1000);
+    expect(runs).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(runs).toEqual([false]);
+    for (let i = 0; i < 8; i++) await afterReply('updates', 'g', work);
+    expect(runs).toEqual([false, true]);
+    await vi.advanceTimersByTimeAsync(PLAY_PAUSE_MS * 2);
+    expect(runs).toHaveLength(2);
+  } finally {
+    vi.useRealTimers();
+    useStore.setState({ chats: [] });
+  }
 });

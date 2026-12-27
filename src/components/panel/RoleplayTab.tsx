@@ -103,7 +103,7 @@ function GameSetup({ chatId, world, hasWorld, started }: { chatId: string; world
       </div>
       <textarea rows={3} aria-label="Your idea for a game" value={idea} onChange={(e) => setIdea(e.target.value)} placeholder="Or your own idea: I wake up as the villain's butler in a magic academy, and the story's plot has already started going wrong…" />
       <div className="row">
-        <button disabled={!idea.trim() || working} onClick={() => void run(() => inventGame(chatId, idea))}>{working ? <><span className="spinner" /> Setting up…</> : 'Set up this game'}</button>
+        <button disabled={!idea.trim() || working} onClick={() => void run(() => inventGame(chatId, idea))}>{working ? <><span className="spinner" /> Setting up, about a minute…</> : 'Set up this game'}</button>
         {undo && !working && <button className="ghost small" onClick={() => { void updateChat(undo, chatId); setUndo(undefined); }}>Undo the setup</button>}
       </div>
       <p className="muted small">Want to talk it through first? Ask the <button className="link small" onClick={() => ui.openHelper('helper-gm')}>Game master Helper</button>.</p>

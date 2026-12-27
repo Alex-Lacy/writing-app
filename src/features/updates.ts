@@ -47,17 +47,17 @@ At most 5 suggestions. If nothing needs changing, reply {"suggestions":[]}.`;
 const checking = new Set<string>();
 
 /** Runs a check on the story since the last one (or on the given messages). Returns how many cards it made. */
-export async function checkForUpdates(chatId: string): Promise<number> {
+export async function checkForUpdates(chatId: string, watched?: boolean): Promise<number> {
   if (checking.has(chatId)) return 0;
   checking.add(chatId);
   try {
-    return await check(chatId);
+    return await check(chatId, watched);
   } finally {
     checking.delete(chatId);
   }
 }
 
-async function check(chatId: string): Promise<number> {
+async function check(chatId: string, watched?: boolean): Promise<number> {
   const s = useStore.getState();
   const chat = s.chats.find((c) => c.id === chatId);
   if (!chat) return 0;
@@ -77,6 +77,7 @@ async function check(chatId: string): Promise<number> {
   const res = await runJob({
     job: 'updates',
     chat,
+    watched,
     label: 'Checking for note updates',
     temperature: 0.3,
     messages: [],
@@ -212,6 +213,9 @@ replyHooks.push(async ({ chatId, newText }) => {
   const every = chat.updatesEvery ?? DEFAULT_UPDATES_EVERY;
   if (every <= 0) return;
   const words = (chat.wordsSinceCheck ?? 0) + countWords(newText);
-  if ((every === 1 || words >= every) && !checking.has(chatId)) await afterReply('updates', chatId, () => checkForUpdates(chatId));
-  else await updateChat({ wordsSinceCheck: words }, chatId);
+  if ((every === 1 || words >= every) && !checking.has(chatId)) {
+    // Counted now, in case the check is put off or cut short; finishing it starts the count again.
+    if (chat.roleplay?.on) await updateChat({ wordsSinceCheck: words }, chatId);
+    await afterReply('updates', chatId, (mustFinish) => checkForUpdates(chatId, mustFinish));
+  } else await updateChat({ wordsSinceCheck: words }, chatId);
 });

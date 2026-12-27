@@ -56,7 +56,7 @@ function nextStart(text: string): { at: number; body: number; kind: 'status' | '
 
 // This turn's instructions, copied into the story: the paragraph that starts them, and lines of it that turn up alone.
 const LEAKED = /^[ \t]*\[Roleplay(?:, turn \d+\.|[ \t]*$)[^\n]*(?:\n(?![ \t]*$)[^\n]+)*/gm;
-const LEAKED_LINE = /^[ \t]*(?:Stats before this turn:|Only the user decides what this character|Write the story part first\.|Then finish the reply with|Replace every \{?slot|\(If what an ending asks for).*$/gm;
+const LEAKED_LINE = /^[ \t]*(?:Stats before this turn:|Every spoken line belongs to someone other than|Begin with how the world or someone else|Keep the story part between|The clock has stood at|Address the player's character as "you"\.|Write the story part first\.|Then finish the reply with|Replace every \{?slot|\(If what an ending asks for).*$/gm;
 
 const LABELS = ['Arms', 'Effect', 'Stats', 'Relations', 'Goals', 'Ending'];
 const labelOf = (line: string) => /^\s*\[([^\]\n⌛]{1,60})\]/.exec(line)?.[1].trim();
@@ -132,7 +132,7 @@ export function parseChoices(body: string): string[] {
     else if (out.length) out[out.length - 1] += ` ${l}`; // wrapped onto the next line
     else out.push(l);
   }
-  return out.map((c) => c.replace(/^\*\*(.+)\*\*$/, '$1').trim()).filter(Boolean).slice(0, 6);
+  return out.map((c) => c.replace(/^\*\*(.+)\*\*$/, '$1').trim()).filter((c) => c && !CHOICE_KINDS.includes(c.replace(/[{}]/g, '').trim())).slice(0, 6);
 }
 
 /** A reply as shown and used: its own fields, plus any block still inside its text. */
@@ -193,7 +193,8 @@ export function statIn(status: string, stat: RpStat): number | undefined {
   if (!name) return undefined;
   const has = new RegExp(`(^|[^\\p{L}\\p{N}])${esc(name)}(?![\\p{L}])`, 'iu');
   // The [Stats] line first, so "Magic: fire" elsewhere isn't read as one.
-  const lines = status.split('\n');
+  // Reasons in brackets can mention other stats.
+  const lines = status.replace(/\([^()\n]*\)/g, '').split('\n');
   for (const line of [...lines.filter((l) => /^\s*\[?\s*stats/i.test(l)), ...lines])
     for (const part of line.split(/[｜|│·•;,]/)) {
       const m = has.exec(part);
@@ -203,6 +204,14 @@ export function statIn(status: string, stat: RpStat): number | undefined {
       if (nums) return clampStat(stat, Number(nums[1]));
     }
   return undefined;
+}
+
+/** Why a stat changed, if the status gives a reason in brackets after it ("Mana 35/100 (cast a light)"). */
+export function statReason(status: string, stat: RpStat): string | undefined {
+  const line = status.split('\n').find((l) => /^\s*\[?\s*stats/i.test(l));
+  const part = line?.split('｜').find((x) => new RegExp(`(^|[^\\p{L}\\p{N}])${esc(stat.name.trim())}(?![\\p{L}])`, 'iu').test(x.replace(/\(.*$/, '')));
+  const why = part && /\(([^()]{3,120})\)/.exec(part)?.[1].trim();
+  return why && !/^(no change|unchanged|same|none)\b/i.test(why) ? why : undefined;
 }
 
 /** Each stat's value after these messages (its starting value until a status mentions it). */
@@ -236,7 +245,8 @@ export const endingsPlayed = (msgs: Message[]) => new Set(msgs.flatMap((m) => m.
 export function endingsReady(rp: Roleplay | undefined, msgs: Message[]): RpEnding[] {
   const last = msgs.at(-1);
   if (!rp?.on || !rp.endings.length || last?.role !== 'assistant' || activeSwipe(last).ending) return [];
-  const status = viewReply(activeSwipe(last)).status;
+  // What has happened stays so: a mark on an earlier turn still counts.
+  const statuses = msgs.flatMap((m) => (m.role === 'assistant' ? viewReply(activeSwipe(m)).status ?? [] : []));
   const values = statValues(rp, msgs);
   const turn = turnsIn(msgs);
   const played = endingsPlayed(msgs);
@@ -246,9 +256,21 @@ export function endingsReady(rp: Roleplay | undefined, msgs: Message[]): RpEndin
     if (!e.when?.trim() && !e.turn && !limits.length) return false; // no condition: only played by hand
     return (!e.turn || turn >= e.turn)
       && limits.every((c) => (c.op === '>=' ? values[c.statId] >= c.value : values[c.statId] <= c.value))
-      && (!e.when?.trim() || marksEnding(status, e));
+      && (!e.when?.trim() || statuses.some((s) => marksEnding(s, e)));
   });
 }
+
+/**
+ * Endings that only wait for someone to say that what they ask for has happened: the story model
+ * is asked to mark it, but smaller ones forget, so a side job looks too.
+ */
+export function endingsToJudge(rp: Roleplay, msgs: Message[]): RpEnding[] {
+  const open = { ...rp, endings: rp.endings.map((e) => ({ ...e, when: undefined, turn: e.turn || 1 })) };
+  const ready = new Set(endingsReady(rp, msgs).map((e) => e.id));
+  const met = new Set(endingsReady(open, msgs).map((e) => e.id));
+  return rp.endings.filter((e) => e.when?.trim() && met.has(e.id) && !ready.has(e.id));
+}
+export const withEnding = (status: string, names: string[]) => [status.trimEnd(), ...names.map((n) => `[Ending]: ${n}`)].join('\n');
 
 // ---------- What the model is told ----------
 
@@ -284,14 +306,15 @@ function rulesText(rp: Roleplay): string {
   const sheet = playerSheet(rp.player);
   const out = [
     `This story is a role-playing game. The user plays one character; you play the world and everyone else in it, and you run the game.
-- Each user message is what the player's character does or says. Show what comes of it, and how others react.
-- Never decide the player's character's actions, words or feelings. Stop where it's the player's turn.
-- Let choices have real consequences, good and bad. Others have their own goals and memories, and don't bend to the player for no reason.
+- Each user message is what the player's character does or says. It has been said and done: go straight to what comes of it, and how others react.
+- You never speak for the player's character. All dialogue you write is spoken by others. Don't give the player's character new actions, decisions, thoughts or feelings either.
+- Let choices have real consequences, good and bad: attempts can fail, and foolish ones cost something. Others have their own goals and memories, and don't bend to the player for no reason.
+- The world doesn't wait. When a scene settles or goes in circles, something happens by itself: an arrival, a threat, a contest, bad news, an opportunity that won't last.
 - ${POV[rp.pov ?? 'second']}`,
   ];
   if (sheet) out.push(`The player's character:\n${sheet}`);
   if (rp.stats.length)
-    out.push(`Stats you keep for the player:\n${rp.stats.map((s) => `- ${s.name} (${s.min} to ${s.max})${s.rule?.trim() ? `: ${s.rule.trim()}` : ''}`).join('\n')}\nChange them only when something in the story causes it, usually by 1 to 15.`);
+    out.push(`Stats you keep for the player:\n${rp.stats.map((s) => `- ${s.name} (${s.min} to ${s.max})${s.rule?.trim() ? `: ${s.rule.trim()}` : ''}`).join('\n')}\nChange one only when something in the latest scene causes it under its rule, in the direction the rule gives, usually by 1 to 15. Most turns change one or none.`);
   const named = rp.endings.filter((e) => e.name.trim());
   if (named.length) {
     const aim = named.find((e) => e.id === rp.aim);
@@ -322,6 +345,8 @@ export function layoutFor(rp: Roleplay, turn: number): string {
   return t.trim();
 }
 
+const CHOICE_KINDS = ['a bold move that starts trouble or takes a risk', 'a clever or careful move', 'something nobody here expects', 'a kind or honest move', 'a move somewhere else or towards someone new'];
+
 /** The two blocks to write, as an instruction. */
 export function blocksAsk(rp: Roleplay, turn: number, o: { status?: boolean; choices?: boolean } = {}): string {
   const status = o.status ?? rp.status;
@@ -332,20 +357,27 @@ export function blocksAsk(rp: Roleplay, turn: number, o: { status?: boolean; cho
     parts.push(`\`\`\`INFO\n${layoutFor(rp, turn)}\n\`\`\``);
     if (judged.length) parts.push(`(If what an ending asks for has now fully happened in the story, add one last line inside INFO: [Ending]: <its name>. Otherwise leave that line out.)`);
   }
-  if (choices) parts.push(`\`\`\`CHOICES\n${Array.from({ length: rp.choices }, (_, i) => `${i + 1}. {something the player's character could do or say next}`).join('\n')}\n\`\`\``);
+  if (choices) parts.push(`\`\`\`CHOICES\n${Array.from({ length: rp.choices }, (_, i) => `${i + 1}. {${CHOICE_KINDS[i % CHOICE_KINDS.length]}}`).join('\n')}\n\`\`\``);
   return `${parts.join('\n')}
-Replace every {slot}, braces included, with what is true at the end of the scene, and keep the other labels, symbols and line order.${status ? ' For example, "[Arms]: {what\'s in hand, or none}" becomes "[Arms]: iron dagger", and a first line reads like "[⌛3][🟡][ 3 Frostmere 1247 ｜ Monday ｜ 11:14 AM ｜ Old harbour ｜ 🌧️ ]" with this story\'s own date, time and place (make them up if the story hasn\'t said). The coloured dot is 🟢 when things are calm, 🟡 when tense, 🔴 in danger. Carry over whatever hasn\'t changed, and move time forward by as much as the scene took.' : ''}${choices ? ' Write each choice in the first person and present tense, in one short sentence, ready to send as the player\'s move (like "I bow and ask her name."); make them clearly different from each other (for example one bold, one careful, one unexpected).' : ''}`;
+Replace every {slot}, braces included, with what is true at the end of the scene, and keep the other labels, symbols and line order.${status ? ` For example, "[Arms]: {what's in hand, or none}" becomes "[Arms]: iron dagger", and a first line reads like "[⌛3][🟡][ 3 Frostmere 1247 ｜ Monday ｜ 11:14 AM ｜ Old harbour ｜ 🌧️ ]" with this story's own date, time and place (make them up if the story hasn't said). The coloured dot is 🟢 when things are calm, 🟡 when tense, 🔴 in danger. Carry over whatever hasn't changed. The clock always moves: a few minutes for a talk, hours for a journey, weeks if weeks were skipped, and the day, date and weather with it.${rp.stats.length ? ' After a stat that changed in this scene, put the cause in brackets, like "Mana 35/100 (cast a light)"; one that nothing changed keeps its number from before this turn, with no brackets.' : ''}` : ''}${choices ? ` Write each choice as the player's move in the first person and present tense, 15 words at most, straight to the action (like "I kick the door open." or "I ask who paid her."), without "I decide to", reasons or hopes. None may repeat a choice from the last turns.` : ''}`;
+}
+
+const STUCK = 3;
+/** The date and time in a status's first line, if the last few turns all had the same. */
+function stuckClock(msgs: Message[]): string | undefined {
+  const clocks = msgs.filter(isTurn).slice(-STUCK).map((m) => /^\s*\[⌛[^\]]*\](?:\[[^\]]*\])*\[([^\]]*)/m.exec(viewReply(activeSwipe(m)).status ?? '')?.[1].split('｜').slice(0, 3).map((x) => x.trim()).join(', '));
+  return clocks.length === STUCK && clocks[0] && clocks.every((c) => c === clocks[0]) ? clocks[0] : undefined;
 }
 
 /** Context blocks: the rules, character, stats and endings at the top; this turn's instructions at the very end. */
-export function roleplayBlocks(rp: Roleplay | undefined, msgs: Message[], o: { continuing?: boolean; ending?: string } = {}): ContextBlock[] {
+export function roleplayBlocks(rp: Roleplay | undefined, msgs: Message[], o: { continuing?: boolean; ending?: string; length?: string } = {}): ContextBlock[] {
   if (!rp?.on) return [];
   const out: ContextBlock[] = [{ id: 'roleplay', label: 'Roleplay', text: rulesText(rp), placement: { kind: 'top', order: 8 }, source: 'roleplay' }];
   const before = o.continuing ? msgs.slice(0, -1) : msgs;
   const ending = o.ending && rp.endings.find((e) => e.id === o.ending);
   const tail = (text: string) => out.push({ id: 'roleplay-now', label: 'Roleplay: this turn', text, placement: { kind: 'tail' }, source: 'roleplay' });
   if (ending) {
-    tail(`[The game ends here. Write its ending, "${ending.name}": a full closing scene that grows out of how the game went, then a short epilogue on what became of the player's character and the people who mattered.${ending.epilogue?.trim() ? ` How it plays out: ${ending.epilogue.trim()}` : ''} For this scene you may write the player's character's actions. No INFO or CHOICES blocks this time.]`);
+    tail(`[The game ends here. Write its ending, "${ending.name}": a full closing scene that grows out of how the game went, then a short epilogue on what became of the player's character and the people who mattered.${ending.epilogue?.trim() ? ` How it plays out: ${ending.epilogue.trim()}` : ''} For this scene you may write the player's character's actions. No title or heading, and no INFO or CHOICES blocks this time.]`);
     return out;
   }
   const turn = turnAfter(before);
@@ -353,7 +385,11 @@ export function roleplayBlocks(rp: Roleplay | undefined, msgs: Message[], o: { c
   const lines = [`Roleplay, turn ${turn}.`];
   if (turn === 1) lines.push(rp.opening?.trim() ? `This is the first scene. It opens like this: ${rp.opening.trim()}` : 'This is the first scene: show where the player\'s character is and give them something to react to.');
   if (rp.stats.length) lines.push(`Stats before this turn: ${rp.stats.map((s) => `${s.name} ${values[s.id]}/${s.max}`).join(', ')}.`);
-  lines.push(`${POV[rp.pov ?? 'second']} Only the user decides what this character says, does and feels: stop as soon as it's their turn to answer or act.`);
+  const name = rp.player.name.trim() || 'the player\'s character';
+  const stuck = stuckClock(before);
+  if (stuck) lines.push(`The clock has stood at "${stuck}" for ${STUCK} turns. Move it on this turn.`);
+  lines.push(`${POV[rp.pov ?? 'second']} Begin with how the world or someone else answers the user's move${turn === 1 ? ' or with the scene' : ''}. Every spoken line belongs to someone other than ${name}: never write what ${name} says, decides or feels. End on something said or done to ${name}, and stop there.`);
+  if (!o.length || o.length === 'any') lines.push('Keep the story part between 120 and 250 words.');
   if (rp.status || rp.choices > 0) lines.push(`Write the story part first. Then finish the reply with ${rp.status && rp.choices > 0 ? 'these two blocks' : 'this block'}, after the story and not counted in its length:\n${blocksAsk(rp, turn)}`);
   tail(`[${lines.join('\n')}]`);
   return out;
@@ -368,7 +404,7 @@ export function attachBlocks(rp: Roleplay | undefined, msgs: Message[], continui
     const { status, choices, content } = activeSwipe(m);
     if (!content.trim()) continue;
     const t = [
-      rp.status && status && `\`\`\`INFO\n${withoutSlots(status, rp.layout)}\n\`\`\``,
+      rp.status && status && `\`\`\`INFO\n${withoutEnding(withoutSlots(status, rp.layout))}\n\`\`\``,
       rp.choices > 0 && choices?.length && `\`\`\`CHOICES\n${choices.map((c, i) => `${i + 1}. ${c}`).join('\n')}\n\`\`\``,
     ].filter(Boolean).join('\n\n');
     if (t) out.set(m.id, `\n\n${t}`);

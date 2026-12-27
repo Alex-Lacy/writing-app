@@ -527,7 +527,7 @@ export function buildFor(chat: Chat, msgs: Message[], opts: { continueLast?: boo
       ...summaryBlocks(chat.summary),
       ...canonBlocks(chat.canon),
       ...lengthBlocks(chat.length),
-      ...roleplayBlocks(chat.roleplay, msgs, opts),
+      ...roleplayBlocks(chat.roleplay, msgs, { ...opts, length: chat.length }),
     ],
     history,
     contextLimit: limit,

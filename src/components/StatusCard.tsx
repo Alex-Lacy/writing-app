@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { clampStat, endingsReady, statIn, statusSections, turnsIn, viewReply, tidyStatus, withoutEnding } from '../context/roleplay';
+import { clampStat, endingsReady, statIn, statReason, statusSections, turnsIn, viewReply, tidyStatus, withoutEnding } from '../context/roleplay';
 import { editStatus, fillBlocks, keepPlaying, playEnding } from '../features/roleplay';
 import { currentChat, isPhone, save, saved, send, useStore } from '../store/store';
 import { activeSwipe, type Message, type Roleplay, type RpStat } from '../types';
@@ -46,6 +46,11 @@ function Status({ m, rp, status, isLast, streaming }: { m: Message; rp: Roleplay
   const values = Object.fromEntries(rp.stats.map((s) => [s.id, statIn(status, s)]));
   const before = Object.fromEntries(rp.stats.map((s) => [s.id, (prev ? statIn(prev, s) : undefined) ?? s.start]));
   const shown = rp.stats.filter((s) => values[s.id] !== undefined);
+  const why = shown.flatMap((s) => {
+    const moved = values[s.id]! - before[s.id]!;
+    const reason = moved ? statReason(text, s) : undefined;
+    return reason ? [{ id: s.id, text: `${s.name} ${moved > 0 ? `+${moved}` : `−${-moved}`}: ${reason}` }] : [];
+  });
   const sections = statusSections(text).map((sec) => sec.filter((l) => !(shown.length && /^stats$/i.test(l.label ?? '')))).filter((sec) => sec.length);
   const head = sections[0]?.[0];
   const headText = head ? `${head.label ? `[${head.label}] ` : ''}${head.text}` : 'Status';
@@ -67,6 +72,7 @@ function Status({ m, rp, status, isLast, streaming }: { m: Message; rp: Roleplay
         <span className="rp-head">{headText}</span>
         {shown.length > 0 && <StatBars stats={shown} values={values} before={before} />}
       </summary>
+      {why.length > 0 && <div className="rp-sec rp-why">{why.map((w) => <div key={w.id}>{w.text}</div>)}</div>}
       {sections.map((sec, i) => (
         <div key={i} className="rp-sec">
           {sec.slice(i === 0 ? 1 : 0).map((l, j) => <div key={j} className={/^[▸▹►•-]/.test(l.text) && !l.label ? 'rp-line rp-item' : 'rp-line'}>{l.label && <b>{l.label}</b>} {l.text}</div>)}

@@ -16,7 +16,7 @@ vi.mock('../providers/openai', async (orig) => ({
 
 const { swipe, deleteFrom, duplicateChat, editMessage, newChat, send, useStore, updateChat, regenerate, continueReply } = await import('../store/store');
 const { updateRoleplay, playEnding, readGame, applyGame, applyStarter, editStatus } = await import('./roleplay');
-const { statValues } = await import('../context/roleplay');
+const { endingsReady, statValues } = await import('../context/roleplay');
 const { fillPlayer } = await import('../context/roleplayParts');
 const { toSuggestions } = await import('./updates');
 const { helpersFor } = await import('./helper');
@@ -198,4 +198,15 @@ describe('the state of the game follows the messages', () => {
     await deleteFrom(useStore.getState().messages[1].id);
     expect(hp()).toBe(90);
   });
+});
+
+it('looks for endings the story has reached every third turn, and offers them', async () => {
+  await updateRoleplay({ endings: [{ id: 'e', name: 'The Locked Room', when: 'the room is opened' }, { id: 'f', name: 'War', when: 'the war is won' }] });
+  answers = [`One.${BLOCKS}`, `Two.${BLOCKS}`, `The door opens.${BLOCKS}`, '{"happened":[1]}'];
+  for (const move of ['', 'I look.', 'I open the room.']) await send(move);
+  await settle();
+  expect(calls).toHaveLength(4);
+  expect(calls[3]).toContain('1. the room is opened');
+  expect(last().swipes[0].status).toContain('[Ending]: The Locked Room');
+  expect(endingsReady(useStore.getState().chats[0].roleplay, useStore.getState().messages).map((e) => e.id)).toEqual(['e']);
 });

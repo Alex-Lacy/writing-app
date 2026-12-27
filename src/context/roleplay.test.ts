@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message, Roleplay, Swipe } from '../types';
-import { attachBlocks, blocksAsk, endingsReady, hideOpenFence, layoutFor, newRoleplay, roleplayBlocks, splitReply, statIn, statusUsable, statusSections, statValues, tidyStatus, turnAfter, viewReply, withoutSlots, withTurn } from './roleplay';
+import { attachBlocks, blocksAsk, endingsReady, endingsToJudge, hideOpenFence, layoutFor, newRoleplay, roleplayBlocks, splitReply, statIn, statReason, statusUsable, statusSections, statValues, tidyStatus, turnAfter, viewReply, withoutSlots, withTurn } from './roleplay';
 
 const INFO = `[⌛2][🟢][ Origin Era March 2, 1247 ｜ Mon ｜ 11:14 AM ｜ Training Grounds ｜ ☀️ ]
 —
@@ -161,5 +161,30 @@ describe('what smaller models get wrong in long games', () => {
   it('puts the item under its own name', () => {
     expect(tidyStatus('[⌛9][🟢][ Hall ]\n[Best item or skill]: college mathematics\n[Effect] fast sums', 2, rp())).toBe('[⌛2][🟢][ Hall ]\n[College mathematics]:\n[Effect] fast sums');
     expect(tidyStatus('[Best item or skill]: holy sword, a crownslayer', 2, rp())).toBe('[Holy sword]: a crownslayer');
+  });
+});
+
+describe('long games', () => {
+  it('reads the reason for a stat change, without mistaking other stats in it', () => {
+    const s = '[⌛2][🟢][ Hall ]\n[Stats]: ❤️ HP 70/100 (Fame 3 crowd threw stones) ｜ 🏅 Fame 15/100';
+    expect(statReason(s, hp)).toBe('Fame 3 crowd threw stones');
+    expect(statReason(s, fame)).toBeUndefined();
+    expect(statIn(s, fame)).toBe(15);
+  });
+  const room = { id: 'r', name: 'The Locked Room', when: 'the room is opened and its secret learnt' };
+  it('keeps offering an ending once it was marked, and has others looked at when their limits are met', () => {
+    const late = { id: 'l', name: 'Late', when: 'the war is won', turn: 9 };
+    const g = rp({ endings: [room, late, { id: 's', name: 'Rich', stats: [{ statId: 'fame', op: '>=' as const, value: 5 }] }] });
+    const before = [msg('assistant', { content: 'a', status: '[⌛1][🟢][ Hall ]' })];
+    expect(endingsToJudge(g, before).map((e) => e.id)).toEqual(['r']);
+    const after = [msg('assistant', { content: 'a', status: '[⌛1][🟢][ Hall ]\n[Ending]: The Locked Room' }), msg('user', { content: 'b' }), msg('assistant', { content: 'c', status: '[⌛2][🟢][ Hall ]' })];
+    expect(endingsReady(g, after).map((e) => e.id)).toEqual(['r', 's']);
+    expect(endingsToJudge(g, after)).toEqual([]);
+  });
+  it('says so when the clock has not moved for three turns', () => {
+    const turn = (time: string) => msg('assistant', { content: 'a', status: `[⌛1][🟢][ 1200 AE ｜ Monday ｜ ${time} ｜ Hall ]` });
+    const tail = (ms: Message[]) => roleplayBlocks(rp(), ms).at(-1)!.text;
+    expect(tail([turn('Morning'), turn('Morning'), turn('Morning')])).toContain('The clock has stood at "1200 AE, Monday, Morning"');
+    expect(tail([turn('Morning'), turn('Morning'), turn('Noon')])).not.toContain('The clock has stood');
   });
 });
