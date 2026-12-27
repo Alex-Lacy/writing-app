@@ -241,8 +241,12 @@ button.stop { background: var(--danger); color: #fff; border-color: var(--danger
 .wt-block p { margin: 4px 0 6px; }
 
 /* ---------- Phase 2: Story panel, cards, Codex, Helpers, Library ---------- */
-.panel-tabs { padding: 6px 8px; border-bottom: 1px solid var(--line); gap: 2px; }
-.panel-tabs .tab { font-size: 13px; padding: 4px 8px; }
+.panel-tabs { padding: 6px 8px; border-bottom: 1px solid var(--line); gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.panel-tabs::-webkit-scrollbar { display: none; }
+.panel-tabs.more-right { mask-image: linear-gradient(to left, transparent, #000 36px); }
+.panel-tabs.more-left { mask-image: linear-gradient(to right, transparent, #000 36px); }
+.panel-tabs.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 36px calc(100% - 36px), transparent); }
+.panel-tabs .tab { font-size: 13px; padding: 4px 8px; flex: none; }
 .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--accent, #5b8def); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
 .panel-btn { position: relative; }
 .panel-btn .badge { position: absolute; top: -4px; right: -6px; margin: 0; }
@@ -491,3 +495,70 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 .update-go { padding: 10px 6px 10px 18px; font-weight: 600; }
 .update-go:disabled { cursor: default; padding-right: 18px; }
 .update-later { padding: 10px 16px 10px 8px; font-size: 18px; line-height: 1; opacity: .8; }
+
+/* ---------- Roleplay mode ---------- */
+:root { --c-roleplay: #8f86d6; }
+.src-roleplay { --c: var(--c-roleplay); }
+.rar-N { --rar: #8a8f9c; } .rar-R { --rar: #5b93d1; } .rar-SR { --rar: #a978d6; } .rar-SSR { --rar: #d19a3a; }
+/* The accent and muted colours, darkened (or lightened) enough to read at this size in every theme. */
+.messages { --rp-label: color-mix(in srgb, var(--accent) 78%, var(--fg)); --rp-soft: color-mix(in srgb, var(--muted) 75%, var(--fg)); }
+.rp-status { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); font: 14px/1.5 var(--sans); overflow-wrap: anywhere; }
+.rp-status > summary { cursor: pointer; padding: 8px 12px; color: var(--rp-soft); font-variant-numeric: tabular-nums; }
+.rp-status[open] > summary { border-bottom: 1px solid var(--line); }
+.rp-status[open] > summary, .rp-status.newest > summary { color: var(--fg); }
+.rp-status:not([open], .newest) .rp-stats { display: none; }
+.rp-status .rp-stats { padding: 8px 0 2px; }
+.rp-sec { padding: 8px 12px; border-top: 1px solid var(--line); }
+.rp-sec:empty { display: none; }
+.rp-status > summary + .rp-sec { border-top: none; }
+.rp-line b { color: var(--rp-label); font-weight: 600; margin-right: 4px; }
+.rp-item { padding-left: 1em; text-indent: -1em; }
+.rp-status-edit { padding: 8px 12px; }
+.rp-status-edit textarea { font-size: 14px; }
+.rp-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px 16px; padding: 10px 12px; font-size: 13px; }
+.rp-stat { display: grid; grid-template-columns: 1fr auto; gap: 2px 6px; align-items: baseline; }
+.rp-stat-num { font-variant-numeric: tabular-nums; }
+.rp-stat-num em { font-style: normal; font-size: 12px; }
+.rp-stat-num .up { color: color-mix(in srgb, var(--ok) var(--rp-mix), var(--fg)); } .rp-stat-num .down { color: color-mix(in srgb, var(--danger) var(--rp-mix), var(--fg)); }
+.rp-stat-num .muted { color: color-mix(in srgb, var(--muted) 75%, var(--fg)); }
+:root { --rp-mix: 85%; } [data-theme='light'], [data-theme='sepia'] { --rp-mix: 30%; }
+.rp-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--bg3); overflow: hidden; }
+.rp-bar > span { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+@media (prefers-reduced-motion: reduce) { .rp-bar > span { transition: none; } }
+.rp-tools { display: flex; gap: 2px; flex-wrap: wrap; margin-top: 4px; }
+.rp-status .rp-tools { padding: 0 6px 6px; margin: 0; }
+.rp-tools button { font-size: 12px; padding: 2px 8px; border: none; color: var(--rp-soft); }
+.rp-tools button:hover:not(:disabled) { color: var(--fg); }
+.rp-choices { display: grid; gap: 6px; margin-top: 10px; }
+.rp-choice { display: flex; gap: 2px; align-items: stretch; }
+.rp-choice > button:first-child { flex: 1; min-width: 0; min-height: 44px; white-space: normal; text-align: left; font-size: 14px; padding: 8px 14px; background: var(--bg2); }
+.rp-choice > .icon { color: var(--rp-soft); min-width: 40px; }
+.rp-ending { margin-top: 10px; padding: 10px 14px; border: 1px solid var(--rar); border-radius: 10px; background: color-mix(in srgb, var(--rar) 12%, var(--bg)); }
+.rp-ending .row { margin-bottom: 0; }
+.rp-rarity { display: inline-block; font: 700 11px/18px var(--sans); padding: 0 6px; border-radius: 4px; color: var(--rar); border: 1px solid var(--rar); }
+.rp-ending-title { text-align: center; font-family: var(--serif); font-size: 20px; color: var(--accent); margin: 12px 0; }
+.rp-face { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+.rp-block { border-top: 1px solid var(--line); padding-top: 8px; }
+.panel-body details.rp-block { margin-bottom: 12px; }
+.rp-starters { display: grid; gap: 6px; margin: 8px 0; }
+.rp-starters button { white-space: normal; text-align: left; display: flex; flex-direction: column; background: var(--bg); }
+.rp-who { display: flex; gap: 12px; margin: 8px 0; align-items: flex-start; }
+.rp-portrait { width: 96px; height: 96px; padding: 0; flex: none; border-radius: 12px; overflow: hidden; color: var(--muted); font-size: 13px; white-space: normal; }
+.rp-portrait img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rp-field { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 13px; }
+.rp-field > span { color: var(--muted); min-width: 52px; }
+.rp-panel .rp-stats { padding: 6px 0 10px; }
+.rp-item-edit { border-top: 1px solid var(--line); padding: 6px 0; }
+.rp-item-edit > button.link { text-decoration: none; color: var(--fg); padding: 4px 0; white-space: normal; text-align: left; }
+.rp-stat-form { display: flex; gap: 8px; margin: 6px 0; font-size: 13px; }
+.rp-stat-form label { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.rp-stat-form label.grow { flex: 3; }
+.rp-stat-form span { color: var(--muted); }
+.rp-layout { font-size: 13px; }
+.rp-begin { position: sticky; bottom: -12px; padding: 10px 0 12px; background: var(--bg2); }
+/* Phones: iPhone Safari zooms the page into any box with text under 16px. */
+@media (max-width: 860px) { .rp-panel input, .rp-panel select, .rp-panel textarea, .rp-status-edit textarea { font-size: 16px; } }
+@media (max-width: 860px), (pointer: coarse) { .rp-tools button, .rp-item-edit > button.link { min-height: 44px; font-size: 13px; } .rp-choice > .icon { min-width: 44px; } }
+.rp-begin p { margin: 0 0 6px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rp-why { font-size: 13px; color: var(--rp-soft); }

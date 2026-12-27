@@ -17,6 +17,23 @@ export async function readAttachment(file: File): Promise<Attachment> {
   throw new Error(`${file.name}: only images and text files (.txt, .md and similar) can be attached.`);
 }
 
+/** A small square picture (the middle of the image) for a roleplay character. */
+export async function readPortrait(file: File, side = 256): Promise<string> {
+  if (!file.type.startsWith('image/')) throw new Error(`${file.name} isn't a picture.`);
+  const bmp = await createImageBitmap(file);
+  const from = Math.min(bmp.width, bmp.height);
+  const c = document.createElement('canvas');
+  c.width = c.height = side;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, side, side);
+  // Tall pictures are usually portraits: take the upper part, where the face is.
+  const top = bmp.height > bmp.width ? (bmp.height - from) * 0.15 : 0;
+  g.drawImage(bmp, (bmp.width - from) / 2, top, from, from, 0, 0, side, side);
+  bmp.close();
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
 async function shrink(file: File): Promise<string> {
   const bmp = await createImageBitmap(file);
   const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));

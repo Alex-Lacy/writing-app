@@ -4,7 +4,7 @@ import { PINNED } from '../ai/budget';
 // full gets its own short summary, written from the original text. Parts stack like chapter
 // recaps; only when the parts themselves fill their budget are the oldest merged into one
 // "Earlier story" recap. Original messages are never deleted, only left out of the context.
-import { incomplete, runJob, type JobResult } from '../ai/jobs';
+import { afterReply, incomplete, runJob, type JobResult } from '../ai/jobs';
 import { countWords } from '../context/length';
 import { estimateTokens } from '../context/tokens';
 import { repo } from '../db/db';
@@ -114,7 +114,7 @@ export async function writePart(chat: Chat, stretch: Message[], signal?: AbortSi
 const summarising = new Set<string>();
 
 /** Summarises the next stretch. Returns true when it made a summary, otherwise why not. */
-export async function summariseNext(chatId: string, opts: { force?: boolean } = {}): Promise<true | string> {
+export async function summariseNext(chatId: string, opts: { force?: boolean; watched?: boolean } = {}): Promise<true | string> {
   if (summarising.has(chatId)) return 'A summary is already being written.';
   summarising.add(chatId);
   try {
@@ -124,7 +124,7 @@ export async function summariseNext(chatId: string, opts: { force?: boolean } = 
   }
 }
 
-async function writeNext(chatId: string, opts: { force?: boolean }): Promise<true | string> {
+async function writeNext(chatId: string, opts: { force?: boolean; watched?: boolean }): Promise<true | string> {
   let chat = useStore.getState().chats.find((c) => c.id === chatId);
   if (!chat) return 'No story.';
   // Saved cards, not just the open chat's: the person may have switched chats meanwhile.
@@ -140,13 +140,13 @@ async function writeNext(chatId: string, opts: { force?: boolean }): Promise<tru
   if (!opts.force && cards.some((x) => x.status === 'rejected' && x.target.kind === 'summary' && !x.target.replaces && x.target.part.messageIds[0] === stretch[0].id)) return 'Rejected before.';
   // (Lasting details already went to the Codex through suggested updates when this text was new.)
   chat = useStore.getState().chats.find((c) => c.id === chatId) ?? chat;
-  const part = await writePart(chat, stretch);
+  const part = await writePart(chat, stretch, undefined, opts.watched);
   const first = !chat.summary?.length;
   const [card] = await addSuggestions(chatId, [{ source: 'summary', target: { kind: 'summary', part }, before: '', after: part.text, reason: `Covers ${stretch.length} older messages (about ${countWords(stretch.map(msgText).join(' ')).toLocaleString()} words).` }]);
   // The first summary in a chat is reviewed; later ones apply quietly unless "always ask" is on.
   if (!first && !chat.summaryAlwaysAsk) await accept(card.id);
   else return true;
-  await mergeIfFull(chatId);
+  await mergeIfFull(chatId, opts.watched);
   return true;
 }
 
@@ -233,5 +233,9 @@ replyHooks.push(async ({ chatId }) => {
   const chat = useStore.getState().chats.find((c) => c.id === chatId);
   if (!chat || chat.autoSummary === false) return;
   // A long story can need a few parts at once; stop after three.
-  for (let i = 0; i < 3; i++) if ((await summariseNext(chatId)) !== true) break;
+  // Nothing to do yet: don't count a game's replies towards it.
+  if (!needsSummary(chat, await messagesOf(chatId))) return;
+  await afterReply('summary', chatId, async (watched) => {
+    for (let i = 0; i < 3; i++) if ((await summariseNext(chatId, { watched })) !== true) break;
+  });
 });

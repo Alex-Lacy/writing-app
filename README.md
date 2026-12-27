@@ -42,6 +42,11 @@ testing without spending credits.
 - **Suggestions**: every proposed change with before/after, Accept / Edit / Reject / Undo; suggested updates to
   the notes every ~1,500 words of new story
 
+**Roleplay mode** (sidebar, **New roleplay**; for a story you already have, turn it on at the top of its Setup): play the story as a game. Make your
+character (with a picture, saved for other games), start from a ready-made world or describe your own, and set stats and
+endings. Each reply ends with a status block in a layout you can change, stat gauges, and suggested actions to tap, or
+to edit first (Alt+1, Alt+2… play them from the keyboard). You can steer the game towards one ending; when an ending's conditions are met you choose whether to play it or keep going.
+
 **Import story** (sidebar): bring in a story of any length (txt, md, docx, epub, html, or a SillyTavern .jsonl chat).
 It's split into messages at scene breaks and chapter headings, then optionally caught up: the older parts are summarised
 until the rest fits the context, Background, tags and title are suggested as cards, and Codex entries are found part by part.

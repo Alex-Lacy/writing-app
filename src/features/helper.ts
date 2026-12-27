@@ -13,7 +13,7 @@ import { isKnownWiki, researchProtocol, runLookup, splitLookups, wikiAddress, wi
 type Phase = 'queued' | 'sent' | 'busy' | 'thinking' | 'writing' | 'looking';
 /** Rounds of lookups before a research Helper must answer. */
 const MAX_LOOKUP_ROUNDS = 4;
-import { BUILTIN_HELPERS, PROTOCOL } from './starters';
+import { BUILTIN_HELPERS, PROTOCOL, ROLEPLAY_PROTOCOL } from './starters';
 import { helperFit } from './helperContext';
 import { toSuggestions, type Proposal } from './updates';
 
@@ -21,6 +21,12 @@ import { toSuggestions, type Proposal } from './updates';
 export function helpersList(): HelperDef[] {
   const mine = useStore.getState().settings.helpers ?? [];
   return [...BUILTIN_HELPERS.map((b) => ({ ...b, ...mine.find((m) => m.id === b.id) })), ...mine.filter((m) => !BUILTIN_HELPERS.some((b) => b.id === m.id))];
+}
+
+/** The Helpers to offer for a story: the roleplay ones come first in a game, and only there. */
+export function helpersFor(roleplay: boolean): HelperDef[] {
+  const all = helpersList();
+  return roleplay ? [...all.filter((h) => h.roleplay), ...all.filter((h) => !h.roleplay)] : all.filter((h) => !h.roleplay);
 }
 
 const CHANGES = /```changes\s*([\s\S]*?)(```|$)/i;
@@ -170,7 +176,7 @@ async function reply(chatId: string, helperId: string, notes?: string) {
   const noteBlock = notes
     ? `\n\n# Your thinking so far\nYou already thought this request through (below) but ran out of room before you answered. Don't start over: answer now, building on these notes.\n\n${cutText(notes, NOTES_TOKENS, 'end')}`
     : '';
-  const head = `${helper.instructions}\n${PROTOCOL}${helper.research ? researchProtocol(chat.wikis) : ''}\n\n# This story: #${chat.num} "${chat.title}"${noteBlock}`;
+  const head = `${helper.instructions}\n${PROTOCOL}${chat.roleplay?.on ? ROLEPLAY_PROTOCOL : ''}${helper.research ? researchProtocol(chat.wikis) : ''}\n\n# This story: #${chat.num} "${chat.title}"${noteBlock}`;
   let text = '';
   // Everything it thought this reply (across lookup rounds), kept with the reply.
   let reasoning = notes ?? '';

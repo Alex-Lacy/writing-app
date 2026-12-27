@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { LENGTH_BUCKETS, LENGTH_ORDER, type LengthBucket } from '../context/length';
-import { cancelResume, cancelWait, currentChat, insertMessage, modelFor, readyToWrite, send, stop, ui, updateChat, useStore } from '../store/store';
+import { isPhone, cancelResume, cancelWait, currentChat, insertMessage, modelFor, readyToWrite, send, stop, ui, updateChat, useStore } from '../store/store';
 import type { Attachment, ThinkingMode } from '../types';
 import { readAttachment } from '../lib/attach';
 import { useDraft } from './useDraft';
@@ -9,7 +9,6 @@ import { useDraft } from './useDraft';
 const FOLD_AFTER_PX = 240;
 /** A flick keeps the story moving for a while after the finger lifts; that still counts as the reader scrolling. */
 const MOMENTUM_MS = 1500;
-const phone = () => typeof matchMedia !== 'undefined' && matchMedia('(max-width: 860px)').matches;
 /**
  * The on-screen keyboard covers part of the page, so the reader is writing. Focus alone doesn't say:
  * Android keeps the box focused after the keyboard is put away.
@@ -19,6 +18,7 @@ const keyboardUp = () => !!window.visualViewport && window.innerHeight - window.
 export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null> }) {
   const streaming = useStore((s) => !!s.streamingId);
   const waiting = useStore((s) => s.waiting);
+  const busyWait = useStore((s) => s.busyWait);
   const resuming = useStore((s) => s.resuming);
   const folded = useStore((s) => s.composerHidden);
   // Folded away by itself because the reader is scrolling through the story (phones). Not saved.
@@ -42,6 +42,16 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
   }, [text]);
 
   useEffect(() => ta.current?.focus(), [chatId]);
+  // A suggested roleplay action to change before sending: added after anything already typed.
+  const toCompose = useStore((s) => s.toCompose);
+  useEffect(() => {
+    if (!toCompose || toCompose.chatId !== chatId) return;
+    setText(text.trim() ? `${text.trimEnd()} ${toCompose.text}` : toCompose.text);
+    useStore.setState({ toCompose: undefined });
+    setAway(false);
+    ui.setComposerHidden(false);
+    ta.current?.focus();
+  }, [toCompose, chatId, text, setText]);
   // Attachments picked in one story must not go out with a message in another.
   const [attsChat, setAttsChat] = useState(chatId);
   if (attsChat !== chatId) {
@@ -87,7 +97,7 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
       last = top;
       const now = Date.now();
       // Only the reader's own scrolling counts, not the view following a reply as it is written.
-      if (!(touching || now - touchEnd < MOMENTUM_MS || now - wheel < 300) || !phone()) return;
+      if (!(touching || now - touchEnd < MOMENTUM_MS || now - wheel < 300) || !isPhone()) return;
       const toEnd = el.scrollHeight - top - el.clientHeight;
       if (state.current.away) {
         if (toEnd < 8) {
@@ -135,7 +145,8 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
 
   const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
   // Phones: the box is narrow, and a long hint wraps into three lines and makes it that tall.
-  const narrow = phone();
+  const narrow = isPhone();
+  const playing = !!chat?.roleplay?.on;
 
   return (
     <>
@@ -203,7 +214,7 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
         ref={ta}
         value={text}
         rows={1}
-        placeholder={waiting ?? resuming ?? (streaming ? 'Writing…' : narrow ? 'Write the next part…' : 'Write the next part, or send empty to let the AI go on')}
+        placeholder={waiting ?? resuming ?? busyWait ?? (streaming ? 'Writing…' : playing ? 'What do you do?' : narrow ? 'Write the next part…' : 'Write the next part, or send empty to let the AI go on')}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {
           const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));

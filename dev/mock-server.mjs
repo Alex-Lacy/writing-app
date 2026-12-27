@@ -2,6 +2,7 @@
 // Streams a reply with a <think> block, and echoes the last message + context size.
 import http from 'node:http';
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS' };
+let busyTries = 0;
 let lastBody = null;
 const ntfy = {};
 const listeners = [];
@@ -71,6 +72,11 @@ http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: { message: `Maximum context length for model '${j.model}' allowed on your plan is 9000 tokens. Your prompt has ${prompt} tokens plus max_tokens=${j.max_tokens} = ${prompt + j.max_tokens} total.` } }));
     }
   }
+  // BUSYPLAN: the first try is refused the way Featherless does while another request holds the plan's slots.
+  if (String(last.content).includes('BUSYPLAN') && (busyTries = (busyTries + 1) % 2)) {
+    res.writeHead(429, { ...cors, 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ error: { message: "Your plan's concurrency limit is reached. Wait for in-flight requests to finish, or upgrade for more concurrency.", code: 'concurrency_limit_exceeded' } }));
+  }
   // OVERTHINK: with thinking on, reasons on and on; with it off, answers at once.
   if (String(last.content).includes('OVERTHINK')) {
     res.writeHead(200, { ...cors, 'Content-Type': 'text/event-stream' });
@@ -139,6 +145,21 @@ http.createServer(async (req, res) => {
   if (sys.includes('You tidy Codex entries')) {
     const first = String(last.content).match(/^## (.+)$/m)?.[1];
     return reply(first ? JSON.stringify([{ type: 'codex-edit', entry: first, text: `${first}, tidied.`, keys: [first], reason: 'removed leftover brackets' }]) : '[]');
+  }
+  // Roleplay mode: the panel job, setting up a game, and the story's own turns. NOBLOCKS in the
+  // player's move leaves the blocks off; WINNOW marks the ending "Dragon's Fall".
+  if (sys.includes('role-playing game') || sys.includes('You set up role-playing games')) {
+    const all = JSON.stringify(j.messages);
+    if (sys.includes('You set up role-playing games'))
+      return reply('```json\n' + JSON.stringify({ title: 'Second Bell', background: 'A floating academy for grown-up mages.', opening: 'A bell rings underwater.', tags: ['isekai'], player: { name: 'Wrong Name', role: 'late transfer' }, stats: [{ name: 'HP', icon: '❤️', min: 0, max: 100, start: 100, rule: 'Falls when hurt.' }, { name: 'Fame', icon: '🏅', min: 0, max: 100, start: 10 }], endings: [{ name: "Dragon's Fall", rarity: 'SSR', when: 'the dragon falls', stats: [{ stat: 'HP', op: '>=', value: 1 }], epilogue: 'Snow falls on the hall.' }] }) + '\n```');
+    if (String(last.content).includes('The game ends here')) return reply('The dragon falls at last. Years later, the bell still rings.');
+    const turn = Number(/⌛(\d+)\]/.exec(String(last.content))?.[1] ?? 1);
+    const hp = Number(/HP(?: |: )(\d+)/.exec(String(last.content))?.[1] ?? 100) - 10;
+    const win = String(last.content).includes('WINNOW') ? "\n[Ending]: Dragon's Fall" : '';
+    const info = `\`\`\`INFO\n[⌛${turn}][🟡][ Origin Era March 2, 1247 ｜ Mon ｜ 11:14 AM ｜ Training Grounds ｜ ☀️ ]\n—\n[Chad Magnum]: Male ｜ 43 ｜ undecided ｜ 1st-yr freshman\n[Holy Sword]: crownslayer longsword\n[Effect] Powerful anti-structure burst of magic.\n[Arms]: none\n—\n[Stats]: ❤️ HP ${hp}/100 ｜ 🏅 Fame 15/100\n—\n[Relations]:\n▸Elena · Y1 homeroom · 〈assigned student · disapproval · 😒〉\n▸Cassel · classmate · 〈wary glance · 😐〉\n—\n[Goals]: Survive Elena's scrutiny; settle into dorms.${win}\n\`\`\``;
+    const acts = '```CHOICES\n1. "Sorry I\'m late, Instructor." I bow a little too deeply.\n2. I draw the holy sword to show I belong here.\n3. I ask Cassel, quietly, what I have walked into.\n```';
+    if (!sys.includes('You keep the status panel')) return reply(`Elena lowers her clipboard. "You're late," she says, and the yard goes quiet.${last.content.includes('NOBLOCKS') ? '' : `\n\n${info}\n\n${acts}`}`);
+    return reply(all.includes('Status now') ? '```CHOICES\n1. I leave.\n2. I sing.\n```' : `${info}\n${acts}`);
   }
   if (sys.includes('maintain the notes for a piece of fiction'))
     return reply(JSON.stringify({ suggestions: [{ type: 'codex-add', name: 'Captain Rell', keys: ['Rell', 'captain'], text: 'Harbour captain; owes Mara a favour.', reason: 'New recurring character.' }] }));

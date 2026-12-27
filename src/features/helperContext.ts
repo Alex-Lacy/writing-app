@@ -16,7 +16,7 @@ interface Profile {
 }
 
 const BASE: Profile['parts'] = {
-  system: [40, 600], background: [90, ALL], canon: [88, ALL], steering: [80, ALL], outline: [60, 1500], tags: [30, 0], styles: [50, 1500],
+  system: [40, 600], roleplay: [82, 800], background: [90, ALL], canon: [88, ALL], steering: [80, ALL], outline: [60, 1500], tags: [30, 0], styles: [50, 1500],
   stylesOff: [10, 0], codex: [70, 3000], summary: [55, 1500], story: [45, 2000], others: [5, 0],
 };
 
@@ -33,6 +33,9 @@ export const PROFILES: Record<string, Profile> = {
   'helper-plot': { parts: { ...BASE, outline: [95, ALL], summary: [88, ALL], codex: [60, 2000], story: [65, 3000], steering: [50, 800], styles: [20, 0] }, keepTurns: 6 },
   // Style editor: the Style modules and real story prose to judge the voice by.
   'helper-style': { parts: { ...BASE, styles: [95, ALL], stylesOff: [60, 1000], story: [85, 3000], steering: [70, ALL], background: [40, 800], codex: [15, 0], outline: [20, 0], summary: [20, 0] }, keepTurns: 6 },
+  // Roleplay: the game itself, then the world it plays in.
+  'helper-gm': { parts: { ...BASE, roleplay: [96, ALL], story: [60, 2500], styles: [10, 0], outline: [40, 500] }, keepTurns: 8 },
+  'helper-character': { parts: { ...BASE, roleplay: [96, ALL], codex: [50, 1500], story: [30, 1000], styles: [5, 0], steering: [30, 0], outline: [10, 0], system: [15, 0] }, keepTurns: 8 },
   // New story: whatever has been set up so far; little story exists yet.
   'helper-new-story': { parts: { ...BASE, codex: [60, 1500] }, keepTurns: 8 },
   // Research: lookup results arrive as chat turns, so fewer kept whole; setup for orientation.
@@ -155,6 +158,6 @@ export function notesFit(j: NotesJob) {
 }
 
 /** Suggested updates: the new story and the Codex entries it mentions matter most. */
-export const UPDATES_PARTS: Profile['parts'] = { background: [85, ALL], canon: [80, 2000], codex: [80, 4000], steering: [50, 600], outline: [40, 600], tags: [30, 0], styles: [10, 0], system: [10, 0] };
+export const UPDATES_PARTS: Profile['parts'] = { roleplay: [70, 600], background: [85, ALL], canon: [80, 2000], codex: [80, 4000], steering: [50, 600], outline: [40, 600], tags: [30, 0], styles: [10, 0], system: [10, 0] };
 /** Summaries: the stretch is the job; notes only help with names. */
-export const SUMMARY_PARTS: Profile['parts'] = { background: [60, 800], codex: [40, 600], steering: [20, 0], outline: [30, 0], tags: [10, 0], styles: [5, 0], system: [5, 0] };
+export const SUMMARY_PARTS: Profile['parts'] = { roleplay: [50, 200], background: [60, 800], codex: [40, 600], steering: [20, 0], outline: [30, 0], tags: [10, 0], styles: [5, 0], system: [5, 0] };

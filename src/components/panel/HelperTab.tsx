@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { answerFromThinking, askHelper, clearThread, helperThinks, deleteHelperMessage, editHelperMessage, helpersList, retryHelper, stopHelper } from '../../features/helper';
+import { answerFromThinking, askHelper, clearThread, helperThinks, deleteHelperMessage, editHelperMessage, helpersFor, retryHelper, stopHelper } from '../../features/helper';
 import { renderMarkdown } from '../../lib/markdown';
 import { currentChat, saved, saveSettings, ui, updateChat, useStore } from '../../store/store';
 import type { Chat } from '../../types';
@@ -24,11 +24,11 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
   const enterSends = useStore((s) => s.settings.enterToSend) && !(typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches);
   const anyLive = useStore((s) => s.helperLive);
   const seen = useHelperContext((s) => s.last);
-  const helpers = helpersList();
+  const helpers = helpersFor(!!chat?.roleplay?.on);
   const fresh = !hasStory && !chat?.writing.background.trim();
   // Each story remembers the Helper you last used with it, through reloads.
   const last = chat ? saved(`lastHelper:${chat.id}`) : undefined;
-  const helper = helpers.find((h) => h.id === last) ?? helpers.find((h) => h.id === chosen) ?? helpers.find((h) => h.id === (fresh ? 'helper-new-story' : 'helper-setup'))!;
+  const helper = helpers.find((h) => h.id === last) ?? helpers.find((h) => h.id === chosen) ?? helpers.find((h) => h.id === (chat?.roleplay?.on ? 'helper-gm' : fresh ? 'helper-new-story' : 'helper-setup'))!;
   const picked = useStore((s) => s.settings.helperModels?.[helper.id]);
   const models = useStore((s) => s.models);
   const defaultName = jobModelName('helper', chat);
@@ -184,7 +184,7 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
           ref={box}
           rows={2}
           value={text}
-          placeholder={helper.id === 'helper-new-story' ? 'Describe the story you want to write…' : helper.id === 'helper-research' ? 'What should we look into? e.g. "The Witcher: Yennefer and Geralt before the books start"' : 'What would you like to change?'}
+          placeholder={helper.id === 'helper-gm' ? 'Describe the game you want, or what should change in it…' : helper.id === 'helper-character' ? 'Who do you want to be in this world?' : helper.id === 'helper-new-story' ? 'Describe the story you want to write…' : helper.id === 'helper-research' ? 'What should we look into? e.g. "The Witcher: Yennefer and Geralt before the books start"' : 'What would you like to change?'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && enterSends && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
         />

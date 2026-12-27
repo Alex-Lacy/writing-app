@@ -509,3 +509,46 @@ describe('a reply stopped before it is clear whether the model is thinking', () 
     }
   });
 });
+
+describe('a service that is busy for now', () => {
+  const busy: () => AsyncGenerator<StreamEvent> = async function* () {
+    yield* [];
+    throw Object.assign(new Error('Your plan\'s concurrency limit is reached.'), { status: 429 });
+  };
+  it('is asked again by itself, and the reply arrives as usual', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      feed = () => (calls.length < 3 ? busy() : words('Here it is.')());
+      const sent = send('Go on.');
+      await vi.waitFor(() => expect(useStore.getState().busyWait).toBe('Waiting for Test…'));
+      await vi.runAllTimersAsync();
+      await sent;
+      expect(calls).toHaveLength(3);
+      expect(useStore.getState().messages.at(-1)!.swipes[0]).toMatchObject({ content: 'Here it is.' });
+      expect(useStore.getState().error).toBeUndefined();
+      expect(useStore.getState().busyWait).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('stops waiting when told to, and says so when it never frees up', async () => {
+    feed = busy;
+    const sent = send('Go on.');
+    await vi.waitFor(() => expect(useStore.getState().busyWait).toBeTruthy());
+    stop();
+    await sent;
+    expect(calls).toHaveLength(1);
+    expect(useStore.getState()).toMatchObject({ busyWait: undefined, streamingId: undefined, error: undefined });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const again = send('And now?');
+      await vi.waitFor(() => expect(useStore.getState().busyWait).toBeTruthy());
+      await vi.runAllTimersAsync();
+      await again;
+      expect(calls).toHaveLength(6);
+      expect(useStore.getState().error).toMatch(/still busy/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
