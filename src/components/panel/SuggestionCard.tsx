@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { RP_PART_NAME } from '../../context/roleplayParts';
 import { keptShare, wordDiff } from '../../lib/diff';
 import { accept, reject, undo, unreject } from '../../store/suggestions';
 import { useStore } from '../../store/store';
@@ -23,6 +24,7 @@ function title(x: Suggestion, bookName: (id: string) => string, entryName: (book
     case 'background': return 'Background';
     case 'steering': return 'Steering';
     case 'canon': return 'Canon updates';
+    case 'roleplay': return RP_PART_NAME[t.part];
     case 'length': return `Length: ${t.value}`;
     case 'codex-add': return `New Codex entry: ${t.entry.name}`;
     case 'codex-edit': return `Update Codex entry: ${t.entry.name}${bookName(t.bookId) ? ` (${bookName(t.bookId)})` : ''}`;
@@ -83,7 +85,7 @@ export function SuggestionCard({ x, hideSource }: { x: Suggestion; hideSource?: 
         {x.status === 'pending' && (
           <>
             <button className="small primary" onClick={() => accept(x.id, editing ? text : undefined)}>{editing ? 'Save and accept' : 'Accept'}</button>
-            {t.kind !== 'codex-remove' && t.kind !== 'style-toggle' && t.kind !== 'outline-next' && !editing && <button className="small ghost" onClick={() => setEditing(true)}>Edit</button>}
+            {t.kind !== 'codex-remove' && t.kind !== 'style-toggle' && t.kind !== 'outline-next' && !(t.kind === 'roleplay' && t.part !== 'opening') && !editing && <button className="small ghost" onClick={() => setEditing(true)}>Edit</button>}
             <button className="small ghost" onClick={() => reject(x.id)}>Reject</button>
           </>
         )}

@@ -117,6 +117,14 @@ async function acceptNow(id: string, edited?: string) {
       undo = chat.canon?.text ?? '';
       await updateChat({ canon: { ...chat.canon, text: after } }, chat.id);
       break;
+    case 'roleplay': {
+      const rp = chat.roleplay;
+      if (!rp) return fail(x, 'Roleplay mode was never set up in this story.');
+      if (JSON.stringify(rp[t.part] ?? null) !== t.was) return fail(x, `${t.part === 'player' ? 'your character was' : t.part === 'opening' ? 'the opening was' : `the ${t.part} were`} changed after this was suggested.`);
+      undo = rp[t.part] ?? null;
+      await updateChat({ roleplay: { ...rp, ...t.set, ...(t.part === 'opening' ? { opening: after } : {}) } }, chat.id);
+      break;
+    }
     case 'length':
       undo = chat.length;
       await updateChat({ length: t.value as Chat['length'] }, chat.id);
@@ -286,6 +294,16 @@ async function undoNow(id: string) {
     case 'canon':
       await updateChat({ canon: { ...chat.canon, text: u } }, chat.id);
       break;
+    case 'roleplay': {
+      const rp = chat.roleplay;
+      const put = t.part === 'opening' ? x.after : t.set[t.part];
+      if (!rp || JSON.stringify(rp[t.part]) !== JSON.stringify(put)) {
+        set({ error: 'Couldn’t undo: that was edited after the card was accepted. Change it by hand instead.' });
+        return;
+      }
+      await updateChat({ roleplay: { ...rp, [t.part]: u ?? undefined } }, chat.id);
+      break;
+    }
     case 'length':
       await updateChat({ length: u }, chat.id);
       break;

@@ -3,6 +3,7 @@ import { normalizeChat, normalizeWriting, repo, uncovered } from '../db/db';
 import { buildContext, textOf, writingBlocks, type BuildResult, type HistoryItem } from '../context/build';
 import { backstopCut, lengthBlocks } from '../context/length';
 import { scanText, CODEX_SHARE, codexBlocks, globalNotesBlocks, styleBlocks, tagsBlocks, summaryBlocks, triggeredEntries, canonBlocks, styleReminderBlocks } from '../context/codex';
+import { attachBlocks, roleplayBlocks, ROLEPLAY_ROOM, splitReply, turnAfter, withTurn } from '../context/roleplay';
 import { outlineBlocks, parseOutline } from '../context/outline';
 import { calibrate, currentCharsPerToken, estimateTokens, setCharsPerToken } from '../context/tokens';
 import { streamChat, type ProviderError, type WireMessage } from '../providers/openai';
@@ -20,7 +21,7 @@ import { jobRunning, makeRoomForStory, storyStarted } from '../ai/jobs';
 import { STARTER_STYLES } from '../features/starters';
 
 type Panel = 'none' | 'chat-settings';
-export type PanelTab = 'setup' | 'codex' | 'helper' | 'filter' | 'suggestions';
+export type PanelTab = 'setup' | 'roleplay' | 'codex' | 'helper' | 'filter' | 'suggestions';
 export type SettingsTab = 'providers' | 'models' | 'presets' | 'general' | 'data';
 
 interface State {
@@ -68,6 +69,8 @@ interface State {
   waiting?: string;
   /** A reply's connection dropped (usually the app went to the background); it picks up again once back. */
   resuming?: string;
+  /** Text to put in the message box (a suggested action to edit before sending). */
+  toCompose?: { chatId: string; text: string };
   /** Phones: the message box folded away for full-screen reading. */
   composerHidden: boolean;
   /** A Helper reply in progress (kept here so closing the panel doesn't lose it), or its error. */
@@ -466,13 +469,13 @@ async function appendMessage(role: Message['role'], content: string, attachments
   return m;
 }
 
-function historyItems(msgs: Message[], vision: boolean): HistoryItem[] {
+function historyItems(msgs: Message[], vision: boolean, blocks: Map<string, string> = new Map()): HistoryItem[] {
   // Images go to the model only from the newest message that has any (each one costs ~1-3K tokens
   // on every request); older ones become a short note.
   const lastImg = msgs.findLast((m) => m.attachments?.some((a) => a.kind === 'image'));
   return msgs
     .filter((m) => !m.condensed)
-    .map((m) => ({ id: m.id, role: m.role, content: withAttachments(activeSwipe(m).content, m.attachments, vision && m === lastImg) }))
+    .map((m) => ({ id: m.id, role: m.role, content: withAttachments(activeSwipe(m).content + (blocks.get(m.id) ?? ''), m.attachments, vision && m === lastImg) }))
     .filter((h) => h.content !== '');
 }
 
@@ -498,9 +501,9 @@ export function previewFor(chat: Chat, msgs: Message[]): BuildResult {
   return lastPreview.result;
 }
 
-export function buildFor(chat: Chat, msgs: Message[], opts: { continueLast?: boolean } = {}): BuildResult {
+export function buildFor(chat: Chat, msgs: Message[], opts: { continueLast?: boolean; /** The last reply is being continued (in either way). */ continuing?: boolean; /** Roleplay: play out this ending. */ ending?: string } = {}): BuildResult {
   const s = get();
-  const history = historyItems(msgs, !!modelFor(chat, s)?.vision);
+  const history = historyItems(msgs, !!modelFor(chat, s)?.vision, attachBlocks(chat.roleplay, msgs, opts.continuing));
   const limit = contextLimitFor(chat, s);
   // Recent story, plus what the reply is asked to write about next.
   const ol = chat.outline && !chat.outline.off ? parseOutline(chat.outline.text) : undefined;
@@ -519,6 +522,7 @@ export function buildFor(chat: Chat, msgs: Message[], opts: { continueLast?: boo
       ...summaryBlocks(chat.summary),
       ...canonBlocks(chat.canon),
       ...lengthBlocks(chat.length),
+      ...roleplayBlocks(chat.roleplay, msgs, opts),
     ],
     history,
     contextLimit: limit,
@@ -581,7 +585,7 @@ export const THINKING_ROOM = 4096;
 export function replyReserve(chat: Chat, s: State = get()) {
   const m = modelFor(chat, s);
   const thinks = thinksFor(chat, m);
-  const room = (LENGTH_ROOM[chat.length ?? 'any'] ?? 2048) + (thinks ? THINKING_ROOM : 0);
+  const room = (LENGTH_ROOM[chat.length ?? 'any'] ?? 2048) + (thinks ? THINKING_ROOM : 0) + (chat.roleplay?.on ? ROLEPLAY_ROOM : 0);
   return chat.params.hardCap ? Math.min(room, chat.params.hardCap) : room;
 }
 
@@ -654,6 +658,8 @@ interface GenOpts {
   resumeId?: string;
   /** Automatic pick-ups so far for this reply, to stop a loop on a connection that keeps failing. */
   resumes?: number;
+  /** Roleplay: write this ending instead of the next turn. */
+  ending?: string;
   /** Where the text this reply added starts, across pick-ups (for after-reply jobs). */
   hookOffset?: number;
 }
@@ -709,7 +715,7 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     // The thinking that arrived before the cut stays on screen until new thinking replaces it.
     // What the dropped tries cost stays too: the message shows the sum of them all.
     const spent = (u: Swipe['usage']) => (u?.cost === undefined ? {} : { usage: { cost: u.cost, costEstimated: u.costEstimated } });
-    target = { ...resume, swipes: resume.swipes.map((s, i) => (i === resume.activeSwipe ? { content: '', createdAt: s.createdAt, modelKey: model.key, reasoning: s.reasoning, ...spent(s.usage) } : s)) };
+    target = { ...resume, swipes: resume.swipes.map((s, i) => (i === resume.activeSwipe ? { content: '', createdAt: s.createdAt, modelKey: model.key, reasoning: s.reasoning, ending: s.ending, ...spent(s.usage) } : s)) };
     await putMessage(target);
   } else if (cont) {
     // Continue: send everything up to and including this reply, and append to its active version.
@@ -719,19 +725,20 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     const idx = all.findIndex((m) => m.id === targetId);
     target = all[idx];
     history = all.slice(0, idx);
-    target = { ...target, swipes: [...target.swipes, { content: '', createdAt: Date.now(), modelKey: model.key }], activeSwipe: target.swipes.length };
+    // Another version of an ending is still that ending.
+    target = { ...target, swipes: [...target.swipes, { content: '', createdAt: Date.now(), modelKey: model.key, ending: activeSwipe(target).ending }], activeSwipe: target.swipes.length };
     await putMessage(target);
   } else {
     history = all;
     target = await appendMessage('assistant', '');
-    target = { ...target, swipes: [{ content: '', createdAt: Date.now(), modelKey: model.key }] };
+    target = { ...target, swipes: [{ content: '', createdAt: Date.now(), modelKey: model.key, ending: opts.ending }] };
   }
 
   // Thinking models can't pick up a half-written reply (the server would put a fresh think
   // block in front of it), so for them Continue asks in words instead. Otherwise the reply
   // being continued must be the very last message.
   const contByAsking = !!cont && thinksFor(chat, model);
-  const ctx = buildFor(chat, history, { continueLast: !!cont && !contByAsking });
+  const ctx = buildFor(chat, history, { continueLast: !!cont && !contByAsking, continuing: !!cont, ending: activeSwipe(target).ending });
   if (contByAsking) {
     const last = ctx.messages.at(-1);
     if (last?.role === 'user' && typeof last.content === 'string') last.content += '\n\n' + CONTINUE_ASK;
@@ -880,7 +887,8 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
         }
         if (!text) continue;
         swipe = { ...swipe, content: swipe.content + text };
-        const cut = backstopCut(swipe.content, chat.length, startOffset);
+        // Roleplay: once the status block has begun, the story part is done and the rest must come through.
+        const cut = chat.roleplay?.on && splitReply(swipe.content).found ? -1 : backstopCut(swipe.content, chat.length, startOffset);
         if (cut >= 0) {
           swipe = { ...swipe, content: swipe.content.slice(0, cut).trimEnd() };
           softStopped = true;
@@ -943,6 +951,17 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
     if (!reported && !staleReasoning && got && price && isPayg(provider)) charge({ cost: tokenCost(price, ctx.tokens.total, got), costEstimated: true });
     if (softStopped) swipe = { ...swipe, finishReason: 'length-soft', error: undefined };
     paint(true);
+    // Roleplay: the status block and suggested actions move out of the story text. A reply that
+    // may still be picked up where it stopped keeps them in it, so it can go on mid-block.
+    if (chat.roleplay?.on && !dropped && !swipe.error && swipe.finishReason !== 'length') {
+      const r = splitReply(swipe.content);
+      // Going on past the old status makes it out of date, even when no new one came.
+      const went = !!cont && swipe.content.length > startOffset;
+      if (r.found || went) {
+        swipe = { ...swipe, content: r.found ? r.prose : swipe.content, status: r.status && withTurn(r.status, turnAfter(history.filter((m) => m.id !== target.id))), choices: r.choices };
+        paint(true);
+      }
+    }
     abort = null;
     streamingChatId = undefined;
     set({ streamingId: undefined });

@@ -130,6 +130,79 @@ export interface Chat {
   wikis?: string[];
   /** Where an imported story came from (file name), shown in Import. */
   importedFrom?: string;
+  /** Roleplay mode: the player's character, stats, endings and what each reply ends with. */
+  roleplay?: Roleplay;
+}
+
+// ---------- Roleplay mode ----------
+
+/** The character the person plays. */
+export interface Player {
+  id: string;
+  name: string;
+  gender?: string;
+  age?: string;
+  /** Class, job or place in the world ("first-year student", "exiled knight"). */
+  role?: string;
+  look?: string;
+  personality?: string;
+  /** Who they were, and how they came to be here. */
+  past?: string;
+  abilities?: string;
+  gear?: string;
+  /** A small square picture, shown beside their messages (never sent to the model). */
+  picture?: string;
+}
+
+export interface RpStat {
+  id: string;
+  name: string;
+  icon?: string;
+  min: number;
+  max: number;
+  start: number;
+  /** In plain words: what makes it rise or fall. */
+  rule?: string;
+}
+
+export type Rarity = 'N' | 'R' | 'SR' | 'SSR';
+
+export interface RpEnding {
+  id: string;
+  name: string;
+  rarity?: Rarity;
+  /** What has to have happened, in plain words (the model judges it). */
+  when?: string;
+  /** Not before this turn (the app checks it). */
+  turn?: number;
+  /** Stat limits (the app checks them). */
+  stats?: { statId: string; op: '>=' | '<='; value: number }[];
+  /** How it plays out. */
+  epilogue?: string;
+  /** Kept as ??? in the panel until it's reached. */
+  secret?: boolean;
+}
+
+export interface Roleplay {
+  on: boolean;
+  player: Player;
+  /** How the story addresses the player. */
+  pov?: 'second' | 'third' | 'first';
+  /** The status block at the end of each reply. */
+  status: boolean;
+  /** Its layout; unset = the built-in one. */
+  layout?: string;
+  /** How many suggested actions each reply ends with (0 = none). */
+  choices: number;
+  stats: RpStat[];
+  endings: RpEnding[];
+  /** The ending to steer towards; unset = whichever the player's choices lead to. */
+  aim?: string;
+  pull?: 'light' | 'steady' | 'strong';
+  /** Endings that came up and were waved off with "Keep playing". */
+  passed?: string[];
+  /** How the first scene opens. */
+  opening?: string;
 }
 
 // ---------- Style modules (reusable instruction blocks, toggled per chat) ----------
@@ -214,7 +287,9 @@ export type SuggestionTarget =
   | { kind: 'style-toggle'; styleId: string; name: string; on: boolean }
   | { kind: 'tags'; tags: string[] }
   | { kind: 'outline' }
-  | { kind: 'outline-next'; from: number };
+  | { kind: 'outline-next'; from: number }
+  /** Part of a roleplay game. `was` is that part when the card was made, to tell if it changed since. */
+  | { kind: 'roleplay'; part: 'player' | 'stats' | 'endings' | 'opening'; set: Partial<Roleplay>; was: string };
 
 export interface Suggestion {
   id: string;
@@ -246,6 +321,8 @@ export interface HelperDef {
   blurb: string;
   instructions: string;
   builtIn?: boolean;
+  /** Only offered in stories with Roleplay mode on. */
+  roleplay?: boolean;
   /** May look things up (wikis, and the web if set up). */
   research?: boolean;
 }
@@ -321,6 +398,11 @@ export interface Swipe {
   usage?: Usage;
   /** Cliché Filter hits you chose to leave as they are (rule id + phrase). */
   ignored?: string[];
+  /** Roleplay: the status block and suggested actions this version ended with (kept out of `content`). */
+  status?: string;
+  choices?: string[];
+  /** Roleplay: this version plays out an ending (its id). */
+  ending?: string;
 }
 
 export interface Message {
@@ -393,6 +475,8 @@ export interface AppSettings {
   filterLists?: string;
   /** Style modules in the Library. */
   styles?: StyleModule[];
+  /** Roleplay characters saved to use in other stories. */
+  players?: Player[];
   /** Custom Helpers, and edited copies of built-in ones (same id). */
   helpers?: HelperDef[];
   /** Learned characters-per-token ratio from real server counts. */

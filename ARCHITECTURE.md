@@ -13,6 +13,7 @@ src/
   providers/thinkSplitter.ts   splits inline <think> blocks out of streamed text
   context/build.ts       context pipeline: ContextBlocks + history -> messages within the token budget
   context/codex.ts       Codex triggers, and the blocks for Global notes, Style modules, Story tags, summary
+  context/roleplay.ts    Roleplay mode: what the model is told, reading its status and action blocks back, stats, endings
   context/folders.ts     Codex folders: paths on entries ("Characters/Minor"), rename / delete / list as a tree
   context/tokens.ts      token estimate, calibrated from the provider's real usage numbers
   ai/jobs.ts             side jobs (Helper, updates, summary, Proofread, rewrites, Cliché Filter):
@@ -23,7 +24,8 @@ src/
   features/              helper, updates, summary, rewrite, proofread, compile (Export), retcon, outline,
                          research (wiki and web lookups for the Helper), importStory / extract (bring in a story and
                          read it into the Codex), lorebook (NovelAI / SillyTavern import),
-                         filter/ (Cliché Filter rules, scanning, fixes), starters (built-in Helpers, Style modules)
+                         filter/ (Cliché Filter rules, scanning, fixes), roleplay (missing blocks, game and character setup) and
+                         roleplayStarters (ready-made games), starters (built-in Helpers, Style modules)
   sync/                  device sync: units and manifests (what changed), link (WebRTC, with a relay as the
                          fallback), session (pairing, "Sync now", merge, one-step Undo), storyFile (one story
                          as a file)
@@ -54,6 +56,12 @@ public/sw.js             service worker: the app shell works offline, new versio
   fields you changed and says when the entry changed underneath them.
 - **The Helper speaks a text protocol**, not native tool calls: its reply ends with a ```changes JSON block.
   Works with any model, has no step limit, and every change is reviewable.
+- **Roleplay state lives in the replies.** A reply ends with ```INFO and ```CHOICES blocks, asked for at the very end
+  of the context. When it finishes they move out of the text into `Swipe.status` and `Swipe.choices`, so Export,
+  Proofread, summaries and word counts only see story. Turn, stats and endings are read back from the messages, so
+  swiping, deleting, branching and syncing need no bookkeeping. The app counts turns and checks turn and stat
+  limits; the model only judges conditions in words, by adding an `[Ending]` line. A reply cut at the length limit
+  keeps its blocks in the text so Continue can go on mid-block; one that came without them gets them from a side job.
 - **Side jobs never block the story.** Background jobs (updates, summary, filter) are stopped when a reply
   starts; Helper/Proofread/Rewrite are allowed to finish first ("Waiting for…" in the composer). This matters
   on Featherless's flat plan, where one large model uses the whole concurrency allowance. Paying per token

@@ -5,6 +5,7 @@ import { activeSwipe, type Message } from '../../types';
 import { CodexTab } from './CodexTab';
 import { FilterTab } from './FilterTab';
 import { HelperTab } from './HelperTab';
+import { RoleplayTab } from './RoleplayTab';
 import { SetupTab } from './SetupTab';
 import { SuggestionsTab } from './SuggestionsTab';
 
@@ -18,6 +19,7 @@ function wordsIn(m: Message) {
 
 const TABS: [PanelTab, string][] = [
   ['setup', 'Setup'],
+  ['roleplay', 'Roleplay'],
   ['codex', 'Codex'],
   ['helper', 'Helper'],
   ['filter', 'Clichés'],
@@ -76,6 +78,7 @@ export function StoryPanel() {
         ))}
       </nav>
       {tab === 'setup' && <SetupTab />}
+      {tab === 'roleplay' && <RoleplayTab />}
       {tab === 'codex' && <CodexTab />}
       {tab === 'helper' && (popped
         ? <div className="panel-body"><p className="muted">The Helper is open in its own window.</p><button onClick={() => ui.popHelper(false)}>Bring it back here</button></div>

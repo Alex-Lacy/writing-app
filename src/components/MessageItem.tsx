@@ -1,4 +1,5 @@
 import { memo, useMemo, useRef, useState } from 'react';
+import { hideOpenFence, viewReply } from '../context/roleplay';
 import { renderMarkdown } from '../lib/markdown';
 import {
   currentChat, findModel, modelFor, providerFor,
@@ -6,6 +7,7 @@ import {
 } from '../store/store';
 import { isPayg, money, priceOf, tokenCost } from '../providers/billing';
 import { activeSwipe, type Message } from '../types';
+import { RoleplayFoot } from './StatusCard';
 import { ClicheChip, MessageCards, RewriteBox } from './MessageTools';
 import { useCliches, useHighlight } from './messageHooks';
 
@@ -37,7 +39,12 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
   const [draft, setDraft] = useState('');
   const [copied, setCopied] = useState(false);
   const sw = activeSwipe(m);
-  const html = useMemo(() => renderMarkdown(sw.content), [sw.content]);
+  // Roleplay: the status block and suggested actions are shown on their own, below the story text.
+  const playing = useStore((s) => !!currentChat(s)?.roleplay?.on);
+  const player = useStore((s) => (m.role === 'user' && currentChat(s)?.roleplay?.on ? currentChat(s)?.roleplay?.player : undefined));
+  const endingName = useStore((s) => (sw.ending ? currentChat(s)?.roleplay?.endings.find((e) => e.id === sw.ending)?.name : undefined));
+  const prose = useMemo(() => (playing && m.role === 'assistant' ? viewReply({ content: streaming ? hideOpenFence(sw.content) : sw.content }).prose : sw.content), [playing, m.role, streaming, sw.content]);
+  const html = useMemo(() => renderMarkdown(prose), [prose]);
   const body = useRef<HTMLDivElement>(null);
   const hits = useCliches(m, !streaming && !editing);
   useHighlight(body, hits, html);
@@ -53,11 +60,11 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
   };
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(sw.content);
+      await navigator.clipboard.writeText(prose);
     } catch {
       // No clipboard access (an older browser, or the page isn't allowed): the old way still works.
       const ta = document.createElement('textarea');
-      ta.value = sw.content;
+      ta.value = prose;
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
       document.body.appendChild(ta);
@@ -73,7 +80,8 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
   return (
     <div className={`msg msg-${m.role}${outOfContext ? ' msg-out' : ''}${isLast ? ' msg-last' : ''}`} data-mid={m.id} tabIndex={-1}>
       <div className="msg-head">
-        <span className="msg-role">{m.role === 'assistant' ? modelLabel(model) : m.role === 'user' ? 'You' : 'System'}</span>
+        {player?.picture && <img className="rp-face" src={player.picture} alt="" />}
+        <span className="msg-role">{m.role === 'assistant' ? modelLabel(model) : m.role === 'user' ? player?.name.trim() || 'You' : 'System'}</span>
         {sw.usage?.cost !== undefined && !streaming && (
           <span className="muted tiny msg-cost" title={`What this version cost to write${sw.usage.costEstimated ? ' (an estimate from the list price; the real charge can be lower)' : ''}.${sw.usage.prompt ? ` ${sw.usage.prompt.toLocaleString()} tokens sent${sw.usage.cached ? ` (${sw.usage.cached.toLocaleString()} at the cheaper repeated-text rate)` : ''}, ${(sw.usage.completion ?? 0).toLocaleString()} written.` : ''}`}>
             {sw.usage.costEstimated ? '~' : ''}{money(sw.usage.cost)}
@@ -100,6 +108,8 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
           <div className="reasoning-body">{sw.reasoning}</div>
         </details>
       )}
+
+      {endingName && <div className="rp-ending-title">Ending: {endingName}</div>}
 
       {editing ? (
         <div className="edit">
@@ -151,6 +161,7 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
         )
       )}
 
+      {!editing && <RoleplayFoot m={m} isLast={isLast} streaming={streaming} />}
       {!editing && !streaming && <ClicheChip m={m} hits={hits} />}
       {!editing && !streaming && <MessageCards m={m} />}
       {!editing && !streaming && <RewriteBox m={m} />}

@@ -115,7 +115,9 @@ export async function rewriteMessage(chatId: string, messageId: string, feedback
     useStore.setState({ messages: useStore.getState().messages.map((x) => (x.id === next.id ? next : x)) });
     if (persist) await repo.put('messages', next);
   };
-  const fresh = () => ({ content: '', createdAt: Date.now(), modelKey: activeSwipe(m0).modelKey });
+  // Same events in new words: a roleplay status and suggested actions still hold.
+  const { modelKey, status, choices, ending } = activeSwipe(m0);
+  const fresh = () => ({ content: '', createdAt: Date.now(), modelKey, status, choices, ending });
   const setText = (m: Message, text: string) => {
     const swipes = m.swipes.length > slot ? m.swipes : [...m.swipes, fresh()];
     return { ...m, swipes: swipes.map((x, i) => (i === slot ? { ...x, content: text } : x)) };

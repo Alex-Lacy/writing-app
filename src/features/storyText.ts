@@ -1,4 +1,6 @@
 // Plain-text views of a story for side jobs (summaries, suggested updates, Helpers, Proofread).
+import { statValues, turnsIn, viewReply } from '../context/roleplay';
+import { partText, RP_PART_NAME, type RpPart } from '../context/roleplayParts';
 import { bookFolders, normFolder } from '../context/folders';
 import { codexBooksFor } from '../store/store';
 import { activeSwipe, type Chat, type Message } from '../types';
@@ -14,8 +16,24 @@ export function transcript(msgs: Message[]): string {
     .join('\n\n');
 }
 
+/** The game as notes: character, stats, endings, opening, and where play stands. */
+function gameText(chat: Chat): string {
+  const rp = chat.roleplay!;
+  const parts = (['player', 'stats', 'endings', 'opening'] as RpPart[]).map((p) => [p === 'player' ? "The player's character" : RP_PART_NAME[p], partText(rp, p, true)]).filter(([, t]) => t);
+  const s = useStore.getState();
+  const msgs = chat.id === s.currentChatId ? s.messages : [];
+  if (turnsIn(msgs)) {
+    const values = statValues(rp, msgs);
+    const status = msgs.map((m) => viewReply(activeSwipe(m)).status).findLast(Boolean);
+    parts.push(['Now', [`Turn ${turnsIn(msgs)}.`, rp.stats.length ? `Stats: ${rp.stats.map((x) => `${x.name} ${values[x.id]}`).join(', ')}.` : '', status ? `Latest status:\n${status}` : ''].filter(Boolean).join('\n')]);
+  }
+  const aim = rp.endings.find((e) => e.id === rp.aim);
+  if (aim) parts.push(['The game is being steered towards', aim.name]);
+  return parts.map(([k, t]) => `### ${k}\n${t}`).join('\n');
+}
+
 export interface SetupPart {
-  id: 'system' | 'background' | 'canon' | 'steering' | 'outline' | 'tags' | 'styles' | 'stylesOff' | 'codex' | 'summary';
+  id: 'system' | 'roleplay' | 'background' | 'canon' | 'steering' | 'outline' | 'tags' | 'styles' | 'stylesOff' | 'codex' | 'summary';
   label: string;
   text: string;
   /** Codex entries one by one, so a budget can keep the relevant ones. */
@@ -27,6 +45,7 @@ export function setupParts(chat: Chat, opts: { codex?: 'full' | 'names' | 'none'
   const parts: SetupPart[] = [];
   const add = (id: SetupPart['id'], label: string, text: string, items?: SetupPart['items']) => { if (text.trim()) parts.push({ id, label, text: text.trim(), items }); };
   add('system', 'System prompt', chat.systemPrompt);
+  if (chat.roleplay?.on) add('roleplay', 'Roleplay mode is on: the game', gameText(chat));
   add('background', 'Background (always sent at the top)', chat.writing.background);
   if (chat.canon?.text.trim()) add('canon', `Canon updates${chat.canon.off ? ' (switched off)' : ''} (newer facts; they win over older story text and the summary)`, chat.canon.text);
   add('steering', 'Steering (sent just before each reply)', chat.writing.steering);

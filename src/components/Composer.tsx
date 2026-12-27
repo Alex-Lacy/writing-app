@@ -42,6 +42,16 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
   }, [text]);
 
   useEffect(() => ta.current?.focus(), [chatId]);
+  // A suggested roleplay action to change before sending: added after anything already typed.
+  const toCompose = useStore((s) => s.toCompose);
+  useEffect(() => {
+    if (!toCompose || toCompose.chatId !== chatId) return;
+    setText(text.trim() ? `${text.trimEnd()} ${toCompose.text}` : toCompose.text);
+    useStore.setState({ toCompose: undefined });
+    setAway(false);
+    ui.setComposerHidden(false);
+    ta.current?.focus();
+  }, [toCompose, chatId, text, setText]);
   // Attachments picked in one story must not go out with a message in another.
   const [attsChat, setAttsChat] = useState(chatId);
   if (attsChat !== chatId) {
@@ -136,6 +146,7 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
   const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
   // Phones: the box is narrow, and a long hint wraps into three lines and makes it that tall.
   const narrow = phone();
+  const playing = !!chat?.roleplay?.on;
 
   return (
     <>
@@ -203,7 +214,7 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
         ref={ta}
         value={text}
         rows={1}
-        placeholder={waiting ?? resuming ?? (streaming ? 'Writing…' : narrow ? 'Write the next part…' : 'Write the next part, or send empty to let the AI go on')}
+        placeholder={waiting ?? resuming ?? (streaming ? 'Writing…' : playing ? 'What do you do?' : narrow ? 'Write the next part…' : 'Write the next part, or send empty to let the AI go on')}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {
           const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));

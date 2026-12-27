@@ -34,7 +34,7 @@ export type Placement =
   | { kind: 'tail' };
 
 /** Where a piece of context came from; drives colours in the context viewer. */
-export type Source = 'system' | 'global' | 'background' | 'style' | 'tags' | 'steering' | 'outline' | 'length' | 'codex' | 'summary' | 'canon' | 'user' | 'assistant' | 'other';
+export type Source = 'system' | 'global' | 'background' | 'style' | 'tags' | 'steering' | 'outline' | 'length' | 'codex' | 'summary' | 'canon' | 'roleplay' | 'user' | 'assistant' | 'other';
 
 export interface ContextBlock {
   id: string;
@@ -117,6 +117,7 @@ const SOURCE_LABEL: Record<Source, string> = {
   tags: 'Story tags',
   user: 'Your message',
   assistant: 'AI reply',
+  roleplay: 'Roleplay',
   other: 'Other',
 };
 /** Chip label: the same name the legend uses, except lore entries keep their own names. */

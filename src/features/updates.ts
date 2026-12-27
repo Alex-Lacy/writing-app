@@ -8,7 +8,8 @@ import { normFolder } from '../context/folders';
 import { newEntry } from '../store/codexStore';
 import { codexBooksFor, DEFAULT_UPDATES_EVERY, replyHooks, updateChat, useStore } from '../store/store';
 import { reject, addSuggestions, OWN_BOOK } from '../store/suggestions';
-import type { Chat, Message, StyleModule, Suggestion } from '../types';
+import { partText, readEndings, readPlayer, readStats } from '../context/roleplayParts';
+import type { Chat, Message, Roleplay, RpStat, StyleModule, Suggestion } from '../types';
 import { transcript } from './storyText';
 
 export type Proposal =
@@ -24,7 +25,11 @@ export type Proposal =
   | { type: 'tags'; tags: string[]; reason?: string }
   | { type: 'canon'; text: string; reason?: string }
   | { type: 'summary-edit'; part: number; text: string; reason?: string }
-  | { type: 'outline'; text: string; reason?: string };
+  | { type: 'outline'; text: string; reason?: string }
+  | { type: 'player'; player: unknown; reason?: string }
+  | { type: 'stats'; stats: unknown; reason?: string }
+  | { type: 'endings'; endings: unknown; reason?: string }
+  | { type: 'opening'; text: string; reason?: string };
 
 const SYSTEM = `You maintain the notes for a piece of fiction: a Background (always-true facts) and a Codex (entries for characters, places, items and rules, each with trigger words).
 Read the new story text and propose only changes that matter for writing what comes next: a new named character, place or item that will likely come up again; a lasting fact that changed (a relationship, an injury, a location, a secret revealed); an entry that is now wrong. Ignore passing details and anything already covered.
@@ -115,6 +120,9 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
   const pendingNames = new Set(s.suggestions.filter((x) => x.chatId === chat.id && x.status === 'pending' && x.target.kind === 'codex-add').map((x) => (x.target as { entry: { name: string } }).entry.name.toLowerCase()));
   const out: NewSuggestion[] = [];
   const list = Array.isArray(props) ? props : [];
+  // Read once and first: endings in the same reply may name new stats, whichever comes first.
+  const statsProp = list.find((p) => p?.type === 'stats') as { stats: unknown } | undefined;
+  const newStats: RpStat[] | undefined = statsProp && readStats(statsProp.stats, chat.roleplay?.stats);
   if (list.length > limit) skip(`${list.length - limit} more suggestion${list.length - limit === 1 ? '' : 's'} past the first ${limit} (ask again for the rest)`);
   for (const p of list.slice(0, limit)) {
     if (!p || typeof p !== 'object') continue;
@@ -156,6 +164,21 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
       else if (old.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'summary', part: { ...old, id: newEntry().id, text: p.text.trim(), stale: false, createdAt: Date.now() }, replaces: [old.id] }, before: old.text, after: p.text.trim(), reason: p.reason });
     } else if (p.type === 'canon' && typeof p.text === 'string' && p.text.trim() && p.text.trim() !== (chat.canon?.text ?? '').trim()) {
       out.push({ source, target: { kind: 'canon' }, before: chat.canon?.text ?? '', after: p.text.trim(), reason: p.reason });
+    } else if (p.type === 'player' || p.type === 'stats' || p.type === 'endings' || p.type === 'opening') {
+      const rp = chat.roleplay;
+      if (!rp?.on) {
+        skip(`a change to the game's ${p.type}: Roleplay mode is off in this story`);
+        continue;
+      }
+      const stats = newStats ?? rp.stats;
+      const set: Partial<Roleplay> = p.type === 'player' ? { player: { ...rp.player, ...readPlayer(p.player) } }
+        : p.type === 'stats' ? { stats }
+        : p.type === 'endings' ? { endings: readEndings(p.endings, stats, rp.endings) }
+        : { opening: typeof p.text === 'string' ? p.text.trim() : '' };
+      const next = { ...rp, stats, ...set };
+      const before = partText(rp, p.type);
+      const after = partText(next, p.type);
+      if (after && JSON.stringify(rp[p.type]) !== JSON.stringify(set[p.type])) out.push({ source, target: { kind: 'roleplay', part: p.type, set, was: JSON.stringify(rp[p.type] ?? null) }, before, after, reason: p.reason });
     } else if (p.type === 'system' && p.text && p.text.trim() !== chat.systemPrompt.trim()) {
       out.push({ source, target: { kind: 'system' }, before: chat.systemPrompt, after: p.text, reason: p.reason });
     } else if (p.type === 'title' && p.text && p.text.trim() !== chat.title) {

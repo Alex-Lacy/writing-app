@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useMemo } from 'react';
+import { beginGame } from '../features/roleplay';
 import { previewFor, currentChat, modelFor, undoDelete, useStore } from '../store/store';
 import { MessageItem } from './MessageItem';
 import { useStickyScroll } from './useStickyScroll';
@@ -31,8 +32,13 @@ export function ChatView() {
       >
         {messages.length === 0 && (
           <div className="empty">
-            <h2>{chat ? 'Start writing' : 'Writing Studio'}</h2>
-            {helperOpen && chat ? (
+            <h2>{chat?.roleplay?.on ? 'Ready to play' : chat ? 'Start writing' : 'Writing Studio'}</h2>
+            {chat?.roleplay?.on ? (
+              <>
+                <p>{chat.writing.background.trim() ? 'The world is set. Begin, or write your first move below.' : 'Pick a world and make your character in the Roleplay tab of the Story panel (▤), or begin and be surprised.'}</p>
+                {hasModel ? <button className="primary" disabled={!!streamingId} onClick={() => void beginGame()}>▶ Begin the game</button> : <p>Pick a model up top first.</p>}
+              </>
+            ) : helperOpen && chat ? (
               <p>Describe your story to the Helper on the right, then accept its suggestions. Or just start writing below.</p>
             ) : (
               <p>{hasModel ? 'Just start writing below, or press Send with the box empty to let the AI begin.' : 'Pick a model up top, then start writing.'} For a guided setup, use <b>+ New story</b> or the Helper in the Story panel (▤).</p>
