@@ -1167,6 +1167,11 @@ export const ui = {
   /** Folds the message box away (phones), or brings it back. */
   setComposerHidden: (hidden: boolean) => { save('ui:composerHidden', hidden ? '1' : '0'); set({ composerHidden: hidden }); },
   setPanel: (panel: Panel) => { const next = get().panel === panel ? 'none' : panel; save('ui:panel', next); set({ panel: next }); },
+  /** The ▤ button: opens the Story panel on the tab used last (a game with none yet opens Roleplay), or closes it. */
+  toggleStoryPanel: () => {
+    if (get().panel === 'none' && !saved('ui:panelTab') && currentChat()?.roleplay?.on) return ui.openPanel('roleplay');
+    ui.setPanel('chat-settings');
+  },
   /** Opens the Story panel on a tab. */
   openPanel: (tab: PanelTab) => { save('ui:panel', 'chat-settings'); save('ui:panelTab', tab); set({ panel: 'chat-settings', panelTab: tab, ...(tab === 'helper' ? { helperDone: undefined } : {}) }); },
   setPanelTab: (tab: PanelTab) => { save('ui:panelTab', tab); set({ panelTab: tab }); },
