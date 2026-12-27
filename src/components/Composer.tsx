@@ -30,6 +30,10 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
   const model = useStore((s) => modelFor(currentChat(s), s));
   const [text, setText] = useDraft(chatId ? `story:${chatId}` : undefined);
   const [atts, setAtts] = useState<Attachment[]>([]);
+  const [width, setWidth] = useState(0);
+  // Tapped, and focus hasn't left the message box and its buttons since. Not :focus-within: tapping Hide or
+  // Length would then move them from under the finger before the tap lands.
+  const [writing, setWriting] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const ta = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -39,9 +43,18 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = Math.min(el.scrollHeight, window.innerHeight * 0.4) + 'px';
-  }, [text]);
+  }, [text, width]);
+  // Phones: the box goes from one row to full width while it's in use, so its height is worked out again.
+  useEffect(() => {
+    const el = ta.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const seen = new ResizeObserver(() => setWidth(el.clientWidth));
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
 
-  useEffect(() => ta.current?.focus(), [chatId]);
+  // Not on phones: a box in use takes more of the screen, and the story should come first.
+  useEffect(() => { if (!isPhone()) ta.current?.focus(); }, [chatId]);
   // A suggested roleplay action to change before sending: added after anything already typed.
   const toCompose = useStore((s) => s.toCompose);
   useEffect(() => {
@@ -79,6 +92,18 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
     if (pinEnd.current && el) el.scrollTo({ top: el.scrollHeight });
     pinEnd.current = false;
   }, [hidden, scroller]);
+  // The box grew or shrank (typing, tapping into it): someone at the end of the story stays at the end.
+  useEffect(() => {
+    const el = scroller?.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    let was = el.clientHeight;
+    const seen = new ResizeObserver(() => {
+      if (el.scrollHeight - el.scrollTop - was < 40) el.scrollTop = el.scrollHeight;
+      was = el.clientHeight;
+    });
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [scroller]);
   useEffect(() => {
     const el = scroller?.current;
     if (!el) return;
@@ -140,6 +165,7 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
     const a = atts;
     setText('');
     setAtts([]);
+    setWriting(false);
     void send(t, a);
   };
 
@@ -158,9 +184,9 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
         <button className="composer-unfold" title="Show the message box" aria-label="Show the message box" onClick={() => { show(); ui.setComposerHidden(false); }}>✎</button>
       </div>
     )}
-    <div ref={wrap} className={`composer-wrap${hidden ? ' folded' : ''}`}>
+    <div ref={wrap} className={`composer-wrap${hidden ? ' folded' : ''}${text || writing ? ' in-use' : ''}`} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setWriting(false); }}>
       {chat && (
-        <div className="composer-opts">
+        <div className={`composer-opts${model?.thinking ? ' two' : ''}`}>
           <label title="How long replies should be. Sent to the model as a soft instruction; replies that run far past it stop at a clean sentence or paragraph end.">
             <span>Length</span>
             <select value={chat.length ?? 'any'} onChange={(e) => updateChat({ length: e.target.value as LengthBucket })}>
@@ -178,7 +204,7 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
               </select>
             </label>
           )}
-          <button className="icon composer-fold" title="Hide the message box for full-screen reading" aria-label="Hide the message box" onClick={() => { ta.current?.blur(); ui.setComposerHidden(true); }}>Hide ⌄</button>
+          <button className="icon composer-fold" title="Hide the message box for full-screen reading" aria-label="Hide the message box" onClick={() => { ta.current?.blur(); setWriting(false); ui.setComposerHidden(true); }}><span className="fold-word">Hide </span>⌄</button>
         </div>
       )}
     {atts.length > 0 && (
@@ -214,6 +240,7 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
         ref={ta}
         value={text}
         rows={1}
+        onFocus={() => setWriting(true)}
         placeholder={waiting ?? resuming ?? busyWait ?? (streaming ? 'Writing…' : playing ? 'What do you do?' : narrow ? 'Write the next part…' : 'Write the next part, or send empty to let the AI go on')}
         onChange={(e) => setText(e.target.value)}
         onPaste={(e) => {

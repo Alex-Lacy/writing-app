@@ -20,6 +20,7 @@ Set `CHROME` to your Chrome or Chromium binary if it isn't `/usr/bin/google-chro
 - `catchup-resume.mjs`: a catch-up cut short by a reload comes back with what was done, keeps the Codex entries found so far, and Continue reads only the rest
 - `knockstale.mjs`: "Sync now" still works when an earlier sync request is left waiting at the relay
 - `mobile.mjs`: phone layout screenshots
+- `phonebox.mjs`: the phone message box goes full width in use and still works at 200% zoom; ⋯ opens in view; ▤ reopens the last tab; 44px buttons; Setup contrast in every theme
 - `stall.mjs`: a reply that goes silent with the app in front is picked up after two minutes (takes about two and a half)
 - `background.mjs`: a reply whose connection is cut or left hanging (phone switching apps) picks up where it stopped; folding the message box on phones
 - `cutshort.mjs`: windows stay open when a text selection ends outside them, Escape closes them; a reply whose stream closes early is marked and Continue picks it up

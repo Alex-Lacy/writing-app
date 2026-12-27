@@ -76,7 +76,7 @@ export function TopBar() {
       {helperDone && !helperLive && <button className="jobs small ghost done" onClick={() => openHelperAt(helperDone)} title="Open the Helper's reply">● Helper replied</button>}
       <button className="icon" onClick={() => ui.setFocus(true)} title="Full-screen reading: hide everything but the story (Esc to leave)">⤢</button>
       {chat && (
-        <button className={`icon panel-btn${panel === 'chat-settings' ? ' active' : ''}`} onClick={() => (pending ? ui.openPanel('suggestions') : ui.setPanel('chat-settings'))} title={pending ? `${pending} suggestions to review` : 'Story panel: setup, Codex, Helper, suggestions'}>
+        <button className={`icon panel-btn${panel === 'chat-settings' ? ' active' : ''}`} onClick={() => ui.toggleStoryPanel()} title={`Story panel: setup, Codex, Helper, suggestions${pending ? ` (${pending} suggestion${pending === 1 ? '' : 's'} to review)` : ''}`}>
           ▤{pending > 0 && <span className="badge">{pending}</span>}
         </button>
       )}

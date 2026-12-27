@@ -8,12 +8,12 @@
 }
 [data-theme='light'] {
   --bg: #f7f5f0; --bg2: #efece5; --bg3: #e4e0d6; --line: #d6d1c4;
-  --fg: #23211c; --muted: #6e6a60; --accent: #9a6a26; --accent-fg: #fff;
+  --fg: #23211c; --muted: #656258; --accent: #8d6123; --accent-fg: #fff;
   --user: #e5ebf2; color-scheme: light;
 }
 [data-theme='sepia'] {
   --bg: #f1e7d0; --bg2: #e9dcc0; --bg3: #dfd0b0; --line: #cdbb98;
-  --fg: #3b2f20; --muted: #7a6a52; --accent: #8a5a1e; --accent-fg: #fff;
+  --fg: #3b2f20; --muted: #645743; --accent: #83561d; --accent-fg: #fff;
   --user: #e4d6b8; color-scheme: light;
 }
 [data-theme='black'] {
@@ -241,13 +241,16 @@ button.stop { background: var(--danger); color: #fff; border-color: var(--danger
 .wt-block p { margin: 4px 0 6px; }
 
 /* ---------- Phase 2: Story panel, cards, Codex, Helpers, Library ---------- */
-.panel-tabs { padding: 6px 8px; border-bottom: 1px solid var(--line); gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.panel-tab-row { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.tab-count { flex: none; min-width: 44px; min-height: 44px; padding: 0; background: none; border: none; }
+.tab-count .badge { margin: 0; }
+.panel-tabs { flex: 1; min-width: 0; padding: 6px 8px; gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
 .panel-tabs::-webkit-scrollbar { display: none; }
 .panel-tabs.more-right { mask-image: linear-gradient(to left, transparent, #000 36px); }
 .panel-tabs.more-left { mask-image: linear-gradient(to right, transparent, #000 36px); }
 .panel-tabs.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 36px calc(100% - 36px), transparent); }
 .panel-tabs .tab { font-size: 13px; padding: 4px 8px; flex: none; }
-.badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--accent, #5b8def); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
+.badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--accent, #5b8def); color: var(--accent-fg); font-size: 11px; line-height: 18px; text-align: center; }
 .panel-btn { position: relative; }
 .panel-btn .badge { position: absolute; top: -4px; right: -6px; margin: 0; }
 .chip { display: inline-block; padding: 1px 7px; border-radius: 10px; border: 1px solid var(--line); font-size: 11px; color: var(--muted, #999); white-space: nowrap; }
@@ -343,6 +346,7 @@ details.section > summary { cursor: pointer; padding: 4px 0; }
 .more > summary::-webkit-details-marker { display: none; }
 .more > summary:hover { color: var(--fg); }
 .more-menu { position: absolute; z-index: 30; top: 100%; right: 0; display: grid; min-width: 190px; padding: 4px; background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgb(0 0 0 / .3); }
+.more.up > .more-menu { top: auto; bottom: 100%; box-shadow: 0 -6px 18px rgb(0 0 0 / .3); }
 .more-menu button { text-align: left; font-size: 13px; padding: 6px 10px; }
 .welcome { padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--accent) 14%, var(--bg3)); font-size: 14px; }
 .provider-more { margin: 4px 0 8px; }
@@ -562,3 +566,61 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 .rp-begin p { margin: 0 0 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .rp-why { font-size: 13px; color: var(--rp-soft); }
+
+/* Light and sepia: the source colours, darkened until they read as text (4.5 contrast or better on every background). */
+[data-theme='light'], [data-theme='sepia'] {
+  --c-system: #5c606c; --c-background: #7a5b2c; --c-steering: #893eac; --c-length: #ab3832; --c-outline: #31685e; --c-codex: #356953; --c-global: #616336;
+  --c-style: #9f3d6b; --c-tags: #7c5a1e; --c-summary: #326589; --c-canon: #90501f; --c-user: #32629a; --c-assistant: #476744; --c-other: #606060; --c-roleplay: #5c4fc3;
+}
+
+/* Phones: while the message box is empty it stays on one row. In use (tapped, or holding words) the
+   text gets the whole width, with the buttons and Length on a row underneath. */
+@media (max-width: 860px) {
+  .composer-opts { flex-wrap: nowrap; }
+  .composer-opts label, .composer-opts select { min-width: 0; }
+  .composer-opts.two { gap: 6px; }
+  .composer-opts.two label { gap: 4px; }
+  .composer-wrap.in-use { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px calc(14px + env(safe-area-inset-bottom)); }
+  .composer-wrap.in-use.folded { display: none; }
+  .composer-wrap.in-use .composer { display: contents; }
+  .composer-wrap.in-use textarea { flex: 1 0 100%; order: 1; }
+  .composer-wrap.in-use .composer-opts { order: 4; flex: 1 1 0; min-width: 0; padding: 0; gap: 4px; flex-wrap: nowrap; }
+  .composer-wrap.in-use .composer-opts.two { order: 2; flex-basis: 100%; }
+  .composer-wrap.in-use .composer-opts:not(.two) label > span,
+  .composer-wrap.in-use .fold-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .composer-wrap.in-use .composer-opts label { min-width: 0; flex: 0 1 auto; }
+  .composer-wrap.in-use .composer-opts select { min-width: 0; width: 100%; }
+  .composer-wrap.in-use .attach-btn { order: 3; }
+  .composer-wrap.in-use .composer-buttons { order: 5; margin-left: auto; }
+  .composer-wrap.in-use .attach-row { order: 0; flex-basis: 100%; margin: 0; }
+}
+
+/* Touch: buttons big enough for a finger. */
+@media (max-width: 860px), (pointer: coarse) {
+  .msg-actions button, .more > summary, .more-menu button, .helper-actions button, .sg-card button, .panel-tabs .tab, .modal > .tabs .tab, .panel-head button, .chat-item, .composer-opts button { min-height: 44px; }
+  .msg-actions button, .more > summary, .helper-actions button { font-size: 13px; padding: 2px 10px; }
+  .more > summary { min-width: 44px; line-height: 40px; text-align: center; }
+  .swipes button.icon, .modal-head .icon, .panel-head .icon, .chat-item-actions button.icon, .fold-btn { min-width: 44px; min-height: 44px; }
+  .chat-item { padding-top: 0; padding-bottom: 0; }
+  .chat-item-actions button.icon { font-size: 15px; }
+  .topbar button, .topbar select, .composer-opts select { min-height: 44px; }
+  .topbar button.icon, .topbar .toggle { min-width: 40px; padding-left: 4px; padding-right: 4px; }
+}
+@media (max-width: 860px) { .topbar:has(.jobs) .meter { display: none; } }
+
+/* A phone at 200% zoom: keep the message box, Send and the panel button on screen. The meter and
+   Auto-summary are also in the Story panel (View context, and Setup). */
+@media (max-width: 300px) {
+  .topbar .meter, .topbar .toggle { display: none; }
+  .topbar { gap: 0; padding: 4px; }
+  .model-picker { padding: 7px 4px; }
+  .msg { padding: 8px 10px; }
+  .composer-wrap .composer-opts, .composer-wrap.in-use .composer-opts { order: 2; flex-basis: 100%; flex-wrap: nowrap; }
+  .composer { flex-wrap: wrap; }
+  .composer textarea { flex: 1 0 100%; order: -1; }
+  .composer-buttons { margin-left: auto; }
+  .composer-opts label, .composer-opts select { min-width: 0; }
+  .composer-opts label > span, .fold-word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .composer-buttons button { padding: 6px 8px; }
+  .composer .attach-btn { padding: 4px; }
+}

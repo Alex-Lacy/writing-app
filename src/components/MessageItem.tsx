@@ -11,6 +11,17 @@ import { RoleplayFoot } from './StatusCard';
 import { ClicheChip, MessageCards, RewriteBox } from './MessageTools';
 import { useCliches, useHighlight } from './messageHooks';
 
+/** Opens a ⋯ menu upward when the message box (or the end of the page) would hide it and there's more room above. */
+function placeMenu(d: HTMLDetailsElement) {
+  d.classList.remove('up');
+  const menu = d.querySelector('.more-menu');
+  const view = d.closest('.messages')?.getBoundingClientRect();
+  if (!d.open || !menu || !view) return;
+  const at = d.getBoundingClientRect();
+  const below = view.bottom - at.bottom;
+  d.classList.toggle('up', menu.getBoundingClientRect().height + 4 > below && at.top - view.top > below);
+}
+
 // A ⋯ menu closes when you tap anywhere else.
 if (typeof document !== 'undefined')
   document.addEventListener('pointerdown', (e) => {
@@ -175,7 +186,7 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
           <button className="ghost" onClick={startEdit} disabled={busy}>Edit</button>
           {m.role !== 'system' && <button className="ghost" onClick={() => ui.openRewrite({ messageId: m.id })} disabled={busy} title="Rewrite with your feedback, or proofread. Highlight text to work on just part of it.">Rewrite</button>}
           <button className="ghost" onClick={() => regenerate(m.id)} disabled={busy} title={m.role === 'assistant' ? 'New version of this reply' : 'Regenerate the reply to this'}>Retry</button>
-          <details className="more" onClick={(e) => { if ((e.target as HTMLElement).tagName === 'BUTTON') (e.currentTarget as HTMLDetailsElement).open = false; }}>
+          <details className="more" onToggle={(e) => placeMenu(e.currentTarget)} onClick={(e) => { if ((e.target as HTMLElement).tagName === 'BUTTON') (e.currentTarget as HTMLDetailsElement).open = false; }}>
             <summary title="More">⋯</summary>
             <div className="more-menu">
               <button className="ghost" onClick={() => ui.openRetcon({ fromId: m.id })} disabled={busy} title="Change a fact from here on: only the sentences that contradict it are rewritten">Retcon from here…</button>
