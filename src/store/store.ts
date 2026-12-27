@@ -3,7 +3,7 @@ import { normalizeChat, normalizeWriting, repo, uncovered } from '../db/db';
 import { buildContext, textOf, writingBlocks, type BuildResult, type HistoryItem } from '../context/build';
 import { backstopCut, lengthBlocks } from '../context/length';
 import { scanText, CODEX_SHARE, codexBlocks, globalNotesBlocks, styleBlocks, tagsBlocks, summaryBlocks, triggeredEntries, canonBlocks, styleReminderBlocks } from '../context/codex';
-import { attachBlocks, roleplayBlocks, ROLEPLAY_ROOM, splitReply, tidyStatus, turnAfter } from '../context/roleplay';
+import { attachBlocks, endAtPlayersTurn, roleplayBlocks, ROLEPLAY_ROOM, splitReply, tidyStatus, turnAfter } from '../context/roleplay';
 import { outlineBlocks, parseOutline } from '../context/outline';
 import { calibrate, currentCharsPerToken, estimateTokens, setCharsPerToken } from '../context/tokens';
 import { streamChat, type ProviderError, type WireMessage } from '../providers/openai';
@@ -980,7 +980,7 @@ async function generateNow(targetId?: string, opts: GenOpts = {}) {
       // Going on past the old status makes it out of date, even when no new one came.
       const went = !!cont && swipe.content.length > startOffset;
       if (r.found || went) {
-        swipe = { ...swipe, content: r.found ? r.prose : swipe.content, status: r.status && tidyStatus(r.status, turnAfter(history.filter((m) => m.id !== target.id)), chat.roleplay), choices: r.choices };
+        swipe = { ...swipe, content: r.found ? (r.status ? endAtPlayersTurn(r.prose, chat.roleplay) : r.prose) : swipe.content, status: r.status && tidyStatus(r.status, turnAfter(history.filter((m) => m.id !== target.id)), chat.roleplay), choices: r.choices };
         paint(true);
       }
     }

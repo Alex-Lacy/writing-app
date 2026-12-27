@@ -56,7 +56,7 @@ function nextStart(text: string): { at: number; body: number; kind: 'status' | '
 
 // This turn's instructions, copied into the story: the paragraph that starts them, and lines of it that turn up alone.
 const LEAKED = /^[ \t]*\[Roleplay(?:, turn \d+\.|[ \t]*$)[^\n]*(?:\n(?![ \t]*$)[^\n]+)*/gm;
-const LEAKED_LINE = /^[ \t]*(?:Stats before this turn:|Every spoken line belongs to someone other than|Begin with how the world or someone else|Keep the story part between|The clock has stood at|Address the player's character as "you"\.|Write the story part first\.|Then finish the reply with|Replace every \{?slot|\(If what an ending asks for).*$/gm;
+const LEAKED_LINE = /^[ \t]*(?:Stats before this turn:|Every spoken line belongs to someone other than|Begin with how the world or someone else|Keep the story part between|In the INFO block, move the clock on|Address the player's character as "you"\.|Write the story part first\.|Then finish the reply with|Replace every \{?slot|\(If what an ending asks for).*$/gm;
 
 const LABELS = ['Arms', 'Effect', 'Stats', 'Relations', 'Goals', 'Ending'];
 const labelOf = (line: string) => /^\s*\[([^\]\n⌛]{1,60})\]/.exec(line)?.[1].trim();
@@ -109,6 +109,8 @@ export function splitReply(text: string, layout = DEFAULT_LAYOUT): SplitReply {
     rest = after.slice(skip);
   }
   prose = (prose + rest).replace(/\n{3,}/g, '\n\n').trim();
+  // The model broke off a new line of speech to write the blocks.
+  if (found) prose = prose.replace(/\n+[ \t]*["“”*]+[ \t]*$/, '');
   // Models sometimes close the story with a fence of its own before the blocks.
   if (found && (prose.match(/^[ \t]*`{3,}/gm)?.length ?? 0) % 2) prose = prose.replace(/\n?^[ \t]*`{3,}[ \t]*$(?![\s\S]*^[ \t]*`{3,})/m, '').trim();
   const own = dropLooseStatus(prose.replace(LEAKED, '').replace(LEAKED_LINE, ''), layout);
@@ -122,6 +124,14 @@ export function splitReply(text: string, layout = DEFAULT_LAYOUT): SplitReply {
 /** What to show of a reply still being written: a fence that has only just begun is held back. */
 export const hideOpenFence = (text: string) => text.replace(/(^|\n)[ \t]*`{1,3}[ \t]*[a-z]*$/i, '$1');
 
+/** A suggested action without "I decide to", and without the reasons and hopes a long one trails off in. */
+function briefly(c: string): string {
+  const s = c.replace(/^I (?:decide|choose|try|attempt) to (\w)/, 'I $1');
+  if (s.split(/\s+/).length <= 15) return s;
+  const cut = s.replace(/,? (?:not |still |but |and |clearly )?(?:hoping|wondering|wanting|trying|knowing|considering|showing|giving away|preparing|in the hope|in hopes|to see if|so that)\b[^"“”]*$/, '');
+  return cut.split(/\s+/).length >= 4 && cut !== s ? `${cut.replace(/[,;.]$/, '')}.` : s;
+}
+
 export function parseChoices(body: string): string[] {
   const out: string[] = [];
   for (const raw of body.split('\n')) {
@@ -132,7 +142,7 @@ export function parseChoices(body: string): string[] {
     else if (out.length) out[out.length - 1] += ` ${l}`; // wrapped onto the next line
     else out.push(l);
   }
-  return out.map((c) => c.replace(/^\*\*(.+)\*\*$/, '$1').trim()).filter((c) => c && !CHOICE_KINDS.includes(c.replace(/[{}]/g, '').trim())).slice(0, 6);
+  return out.map((c) => briefly(c.replace(/^\*\*(.+)\*\*$/, '$1').trim())).filter((c) => c && !CHOICE_KINDS.includes(c.replace(/[{}]/g, '').trim())).slice(0, 6);
 }
 
 /** A reply as shown and used: its own fields, plus any block still inside its text. */
@@ -166,9 +176,53 @@ export function withoutSlots(status: string, layout = DEFAULT_LAYOUT): string {
 /** Whether a status says when and where the scene is (its first line came filled in). */
 export const statusUsable = (status: string | undefined) => !!status?.trim() && !/^\s*\[⌛[^\n]*\[\s*\]\s*$/m.test(status);
 
-/** "[Best item or skill]: college mathematics" becomes "[College mathematics]", as the label is meant to be the item's name. */
-const nameItem = (status: string) => status.replace(new RegExp(`^([ \\t]*)\\[${ITEM_LABEL}\\][ \\t]*:?[ \\t]*([^\\n:;,.(｜–—]{2,40}?)[ \\t]*(?:[:;,.(｜–—][ \\t]*([^\\n]*))?$`, 'im'),
-  (_, pad: string, name: string, rest?: string) => `${pad}[${name[0].toUpperCase()}${name.slice(1)}]:${rest ? ` ${rest}` : ''}`);
+/**
+ * "[Best item or skill]: college mathematics" becomes "[College mathematics]", as the label is meant
+ * to be the item's name. With nothing to name, the line goes, and an empty [Effect] with it.
+ */
+function nameItem(status: string): string {
+  const lines = status.split('\n');
+  const at = lines.findIndex((l) => labelOf(l)?.toLowerCase() === ITEM_LABEL.toLowerCase());
+  if (at < 0) return status;
+  const value = lines[at].replace(/^[^\]]*\]\s*:?\s*/, '').trim();
+  const nothing = (s: string) => /^(?:none|unknown|nothing|n\/a|no (?:effect|items?|skills?|gear)|-|—)?(?: yet)?[\s｜.]*$/i.test(s);
+  if (nothing(value)) {
+    const effect = lines[at + 1]?.match(/^\s*\[Effect\]\s*:?\s*(.*)$/i);
+    lines.splice(at, effect && nothing(effect[1].trim()) ? 2 : 1);
+    return lines.join('\n');
+  }
+  const m = /^(.{2,40}?)\s*(?:[:;,.(｜–—]\s*(.*))?$/.exec(value);
+  if (m) {
+    const rest = m[2] && !m[2].includes('(') ? m[2].replace(/\)\s*$/, '') : m[2];
+    m[1] = m[1].replace(/^(?:an?|the)\s+(?=.{2})/i, '');
+    lines[at] = `[${m[1][0].toUpperCase()}${m[1].slice(1)}]:${rest ? ` ${rest}` : ''}`;
+  }
+  return lines.join('\n');
+}
+
+/** What the last status called the player's item (the label above [Effect]), to keep the name from turn to turn. */
+export function itemIn(msgs: Message[]): string | undefined {
+  const status = msgs.findLast((m) => m.role === 'assistant' && viewReply(activeSwipe(m)).status);
+  const lines = status ? viewReply(activeSwipe(status)).status!.split('\n') : [];
+  const at = lines.findIndex((l) => /^\s*\[Effect\]/i.test(l));
+  const label = at > 1 ? labelOf(lines[at - 1]) : undefined;
+  return label && label.toLowerCase() !== ITEM_LABEL.toLowerCase() && !/[{}]/.test(label) ? label : undefined;
+}
+
+const SAYS = 'say|ask|reply|answer|add|whisper|murmur|mutter|demand|shout|call out|admit|explain|insist|declare|announce|respond|offer|tell|said|asked|replied|answered|added|whispered|murmured|muttered|demanded|shouted|called out|admitted|explained|insisted|declared|announced|responded|offered|told|began';
+/**
+ * Leaves off closing paragraphs in which the narrator has the player's character speak ("Who's
+ * there?" you ask): that is the player's turn. Only in a "you" story, where it can be told for sure.
+ */
+export function endAtPlayersTurn(prose: string, rp: Roleplay): string {
+  if ((rp.pov ?? 'second') !== 'second') return prose;
+  const paras = prose.split(/\n{2,}/);
+  const speaks = new RegExp(`["”]\\s*you (?:\\w+ly )?(?:${SAYS})\\b|^you (?:\\w+ly )?(?:${SAYS})\\b[^"“]*["“]`, 'i');
+  let end = paras.length;
+  while (end > 1 && speaks.test(paras[end - 1])) end--;
+  const kept = paras.slice(0, end).join('\n\n');
+  return end < paras.length && kept.split(/\s+/).length >= 40 ? kept : prose;
+}
 
 /** A status as it's kept: the app's turn count, no copied slots, the item under its own name. */
 export const tidyStatus = (status: string, turn: number, rp: Roleplay) => nameItem(withoutSlots(withTurn(status, turn), rp.layout));
@@ -333,7 +387,7 @@ function itemName(p: Player): string | undefined {
 }
 
 /** The status layout with the app's own parts filled in. */
-export function layoutFor(rp: Roleplay, turn: number): string {
+export function layoutFor(rp: Roleplay, turn: number, item?: string): string {
   const stats = rp.stats.length ? `[Stats]: ${rp.stats.map((s) => `${s.icon ? `${s.icon} ` : ''}${s.name} {value now}/${s.max}`).join(' ｜ ')}` : '';
   let t = (rp.layout?.trim() || DEFAULT_LAYOUT).replaceAll('{turn}', String(turn));
   if (!t.includes('{stats}') && stats) t += '\n—\n{stats}';
@@ -341,25 +395,25 @@ export function layoutFor(rp: Roleplay, turn: number): string {
   t = stats ? t.replace('{stats}', () => stats) : t.replace(/^\{stats\}\n(?:—\n)?/m, '').replace('{stats}', '');
   if (rp.player.name.trim()) t = t.replaceAll("{player's name}", rp.player.name.trim());
   // Labels are filled in here, because smaller models copy a slot that stands where a label should.
-  t = t.replaceAll(ITEM_SLOT, itemName(rp.player) ?? ITEM_LABEL);
+  t = t.replaceAll(ITEM_SLOT, item ?? itemName(rp.player) ?? ITEM_LABEL);
   return t.trim();
 }
 
 const CHOICE_KINDS = ['a bold move that starts trouble or takes a risk', 'a clever or careful move', 'something nobody here expects', 'a kind or honest move', 'a move somewhere else or towards someone new'];
 
 /** The two blocks to write, as an instruction. */
-export function blocksAsk(rp: Roleplay, turn: number, o: { status?: boolean; choices?: boolean } = {}): string {
+export function blocksAsk(rp: Roleplay, turn: number, o: { status?: boolean; choices?: boolean; item?: string } = {}): string {
   const status = o.status ?? rp.status;
   const choices = (o.choices ?? true) && rp.choices > 0;
   const parts: string[] = [];
   if (status) {
     const judged = rp.endings.filter((e) => e.name.trim() && e.when?.trim());
-    parts.push(`\`\`\`INFO\n${layoutFor(rp, turn)}\n\`\`\``);
+    parts.push(`\`\`\`INFO\n${layoutFor(rp, turn, o.item)}\n\`\`\``);
     if (judged.length) parts.push(`(If what an ending asks for has now fully happened in the story, add one last line inside INFO: [Ending]: <its name>. Otherwise leave that line out.)`);
   }
   if (choices) parts.push(`\`\`\`CHOICES\n${Array.from({ length: rp.choices }, (_, i) => `${i + 1}. {${CHOICE_KINDS[i % CHOICE_KINDS.length]}}`).join('\n')}\n\`\`\``);
   return `${parts.join('\n')}
-Replace every {slot}, braces included, with what is true at the end of the scene, and keep the other labels, symbols and line order.${status ? ` For example, "[Arms]: {what's in hand, or none}" becomes "[Arms]: iron dagger", and a first line reads like "[⌛3][🟡][ 3 Frostmere 1247 ｜ Monday ｜ 11:14 AM ｜ Old harbour ｜ 🌧️ ]" with this story's own date, time and place (make them up if the story hasn't said). The coloured dot is 🟢 when things are calm, 🟡 when tense, 🔴 in danger. Carry over whatever hasn't changed. The clock always moves: a few minutes for a talk, hours for a journey, weeks if weeks were skipped, and the day, date and weather with it.${rp.stats.length ? ' After a stat that changed in this scene, put the cause in brackets, like "Mana 35/100 (cast a light)"; one that nothing changed keeps its number from before this turn, with no brackets.' : ''}` : ''}${choices ? ` Write each choice as the player's move in the first person and present tense, 15 words at most, straight to the action (like "I kick the door open." or "I ask who paid her."), without "I decide to", reasons or hopes. None may repeat a choice from the last turns.` : ''}`;
+Replace every {slot}, braces included, with what is true at the end of the scene, and keep the other labels, symbols and line order.${status ? ` For example, "[Arms]: {what's in hand, or none}" becomes "[Arms]: none", and a first line reads like "[⌛3][🟡][ 3 Frostmere 1247 ｜ Monday ｜ 11:14 AM ｜ Old harbour ｜ 🌧️ ]" with this story's own date, time and place (make them up if the story hasn't said). The coloured dot is 🟢 when things are calm, 🟡 when tense, 🔴 in danger. Carry over whatever hasn't changed. The clock always moves: a few minutes for a talk, hours for a journey, weeks if weeks were skipped, and the day, date and weather with it.${rp.stats.length ? ' After a stat that changed in this scene, put the cause in brackets, like "Mana 35/100 (cast a light)"; one that nothing changed keeps its number from before this turn, with no brackets.' : ''}` : ''}${choices ? ` Write each choice as the player's move in the first person and present tense, 15 words at most, straight to the action (like "I kick the door open." or "I ask who paid her."), without "I decide to", reasons or hopes. None may repeat a choice from the last turns.` : ''}`;
 }
 
 const STUCK = 3;
@@ -387,10 +441,10 @@ export function roleplayBlocks(rp: Roleplay | undefined, msgs: Message[], o: { c
   if (rp.stats.length) lines.push(`Stats before this turn: ${rp.stats.map((s) => `${s.name} ${values[s.id]}/${s.max}`).join(', ')}.`);
   const name = rp.player.name.trim() || 'the player\'s character';
   const stuck = stuckClock(before);
-  if (stuck) lines.push(`The clock has stood at "${stuck}" for ${STUCK} turns. Move it on this turn.`);
+  if (stuck) lines.push(`In the INFO block, move the clock on: it has stood at "${stuck}" for ${STUCK} turns. (Don't mention that in the story.)`);
   lines.push(`${POV[rp.pov ?? 'second']} Begin with how the world or someone else answers the user's move${turn === 1 ? ' or with the scene' : ''}. Every spoken line belongs to someone other than ${name}: never write what ${name} says, decides or feels. End on something said or done to ${name}, and stop there.`);
   if (!o.length || o.length === 'any') lines.push('Keep the story part between 120 and 250 words.');
-  if (rp.status || rp.choices > 0) lines.push(`Write the story part first. Then finish the reply with ${rp.status && rp.choices > 0 ? 'these two blocks' : 'this block'}, after the story and not counted in its length:\n${blocksAsk(rp, turn)}`);
+  if (rp.status || rp.choices > 0) lines.push(`Write the story part first. Then finish the reply with ${rp.status && rp.choices > 0 ? 'these two blocks' : 'this block'}, after the story and not counted in its length:\n${blocksAsk(rp, turn, { item: itemIn(before) })}`);
   tail(`[${lines.join('\n')}]`);
   return out;
 }

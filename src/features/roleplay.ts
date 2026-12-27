@@ -2,7 +2,7 @@
 // them, filling in the player's character, and setting up a whole game from a sentence. (What the
 // story model is told, and reading its blocks back, is in context/roleplay.ts.)
 import { incomplete, parseJson, runJob } from '../ai/jobs';
-import { blocksAsk, endingsToJudge, newRoleplay, playerSheet, splitReply, statusUsable, statValues, tidyStatus, turnsIn, viewReply, withEnding } from '../context/roleplay';
+import { blocksAsk, endingsToJudge, itemIn, newRoleplay, playerSheet, splitReply, statusUsable, statValues, tidyStatus, turnsIn, viewReply, withEnding } from '../context/roleplay';
 import { repo } from '../db/db';
 import { currentChat, isPhone, newChat, replyHooks, send, stop, ui, updateChat, useStore, generate } from '../store/store';
 import { activeSwipe, type Chat, type Message, type Roleplay, type Swipe } from '../types';
@@ -72,7 +72,7 @@ export async function fillBlocks(messageId: string, want: 'missing' | 'status' |
             view.status && !status && `# Status now\n${view.status}`,
             `# Latest scene\n${scene.slice(-9000)}`,
             want === 'choices' && view.choices?.length && `# Already suggested (don't repeat these)\n${view.choices.map((c) => `- ${c}`).join('\n')}`,
-            `# Write this\n${blocksAsk(rp, turnsIn(upTo), { status, choices })}`,
+            `# Write this\n${blocksAsk(rp, turnsIn(upTo), { status, choices, item: itemIn(before) })}`,
           ].filter(Boolean).join('\n\n'),
         },
       ],

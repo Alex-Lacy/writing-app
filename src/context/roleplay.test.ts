@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message, Roleplay, Swipe } from '../types';
-import { attachBlocks, blocksAsk, endingsReady, endingsToJudge, hideOpenFence, layoutFor, newRoleplay, roleplayBlocks, splitReply, statIn, statReason, statusUsable, statusSections, statValues, tidyStatus, turnAfter, viewReply, withoutSlots, withTurn } from './roleplay';
+import { attachBlocks, blocksAsk, endAtPlayersTurn, endingsReady, endingsToJudge, hideOpenFence, itemIn, parseChoices, layoutFor, newRoleplay, roleplayBlocks, splitReply, statIn, statReason, statusUsable, statusSections, statValues, tidyStatus, turnAfter, viewReply, withoutSlots, withTurn } from './roleplay';
 
 const INFO = `[⌛2][🟢][ Origin Era March 2, 1247 ｜ Mon ｜ 11:14 AM ｜ Training Grounds ｜ ☀️ ]
 —
@@ -184,7 +184,24 @@ describe('long games', () => {
   it('says so when the clock has not moved for three turns', () => {
     const turn = (time: string) => msg('assistant', { content: 'a', status: `[⌛1][🟢][ 1200 AE ｜ Monday ｜ ${time} ｜ Hall ]` });
     const tail = (ms: Message[]) => roleplayBlocks(rp(), ms).at(-1)!.text;
-    expect(tail([turn('Morning'), turn('Morning'), turn('Morning')])).toContain('The clock has stood at "1200 AE, Monday, Morning"');
-    expect(tail([turn('Morning'), turn('Morning'), turn('Noon')])).not.toContain('The clock has stood');
+    expect(tail([turn('Morning'), turn('Morning'), turn('Morning')])).toContain('it has stood at "1200 AE, Monday, Morning"');
+    expect(tail([turn('Morning'), turn('Morning'), turn('Noon')])).not.toContain('move the clock on');
   });
+});
+
+it('keeps one name for the item, and drops the line when there is none', () => {
+  const s = tidyStatus('[⌛1][🟢][ Hall ]\n[Best item or skill]: Summoning Gift (Magical)\n[Effect] a shadow', 1, rp());
+  expect(s.split('\n')[1]).toBe('[Summoning Gift]: Magical');
+  const before = [msg('assistant', { content: 'x', status: `[⌛1][🟢][ Hall ]\n—\n${s.split('\n').slice(1).join('\n')}` })];
+  expect(itemIn(before)).toBe('Summoning Gift');
+  expect(roleplayBlocks(rp(), before).at(-1)!.text).toContain('[Summoning Gift]: {what kind');
+  expect(tidyStatus('[Best item or skill]: none\n[Effect]: none\n[Arms]: none', 1, rp())).toBe('[Arms]: none');
+});
+it('ends a reply where the narrator starts speaking for the player', () => {
+  const scene = `The room goes cold. ${'Dust drifts through the lamplight and settles on the shelves around you. '.repeat(4)}`.trim();
+  expect(endAtPlayersTurn(`${scene}\n\n"Who's there?" you ask, your voice trembling.`, rp())).toBe(scene);
+  for (const fine of [`${scene}\n\n"Who are you?" she asks. You say nothing.`, `"Hello," you say.\n\n${scene}`, '"Hello," you say.']) expect(endAtPlayersTurn(fine, rp())).toBe(fine);
+});
+it('shortens actions that trail off', () => {
+  expect(parseChoices('1. I decide to kick the door.\n2. I ask Sylas what the distant bell means and why he reacted to it so strongly, hoping to learn more.\n3. I bow.')).toEqual(['I kick the door.', 'I ask Sylas what the distant bell means and why he reacted to it so strongly.', 'I bow.']);
 });
