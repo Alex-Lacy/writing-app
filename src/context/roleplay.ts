@@ -224,8 +224,20 @@ export function endAtPlayersTurn(prose: string, rp: Roleplay): string {
   return end < paras.length && kept.split(/\s+/).length >= 40 ? kept : prose;
 }
 
-/** A status as it's kept: the app's turn count, no copied slots, the item under its own name. */
-export const tidyStatus = (status: string, turn: number, rp: Roleplay) => nameItem(withoutSlots(withTurn(status, turn), rp.layout));
+const MONTH_DAYS: Record<string, number> = { jan: 31, feb: 29, mar: 31, apr: 30, may: 31, jun: 30, jul: 31, aug: 31, sep: 30, oct: 31, nov: 30, dec: 31 };
+const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
+/** "33 September" becomes the month's last day: the next turns copy whatever date they are given. */
+const realDate = (status: string) => {
+  const day = (d: string, month: string) => (Number(d) > MONTH_DAYS[month.slice(0, 3).toLowerCase()] ? String(MONTH_DAYS[month.slice(0, 3).toLowerCase()]) : d);
+  return status.replace(/^.*⌛.*$/m, (line) => line
+    .replace(new RegExp(`\\b(\\d{2})( ${MONTH}\\b)`, 'gi'), (_, d: string, m: string) => day(d, m.trim()) + m)
+    .replace(new RegExp(`\\b(${MONTH} )(\\d{2})\\b(?!:)`, 'gi'), (_, m: string, d: string) => m + day(d, m)));
+};
+/** A bracket opened at the end of a line and never closed. */
+const noLooseBracket = (status: string) => status.replace(/[ \t]*[（(][ \t]*$/gm, '');
+
+/** A status as it's kept: the app's turn count, a real date, no copied slots, the item under its own name. */
+export const tidyStatus = (status: string, turn: number, rp: Roleplay) => nameItem(noLooseBracket(realDate(withoutSlots(withTurn(status, turn), rp.layout))));
 
 /** The app keeps the turn count; the model's own is replaced. */
 export const withTurn = (status: string, turn: number) => status.replace(/⌛\s*\{?\d*\}?/, `⌛${turn}`);

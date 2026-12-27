@@ -205,3 +205,16 @@ it('ends a reply where the narrator starts speaking for the player', () => {
 it('shortens actions that trail off', () => {
   expect(parseChoices('1. I decide to kick the door.\n2. I ask Sylas what the distant bell means and why he reacted to it so strongly, hoping to learn more.\n3. I bow.')).toEqual(['I kick the door.', 'I ask Sylas what the distant bell means and why he reacted to it so strongly.', 'I bow.']);
 });
+
+describe('small slips in a status', () => {
+  const tidy = (s: string) => tidyStatus(s, 2, newRoleplay());
+  it('turns a day the month does not have into its last one', () => {
+    expect(tidy('[⌛1][🟡][ 33 September 2023 ｜ Monday ]')).toContain('30 September 2023');
+    expect(tidy('[⌛1][🟡][ April 31, 2024 ]')).toContain('April 30, 2024');
+    expect(tidy('[⌛1][🟡][ 15 October 2023 ｜ 10:45 AM ]')).toContain('15 October 2023 ｜ 10:45 AM');
+    expect(tidy('[⌛1][🟡][ 45 Summonsday 1248 ]')).toContain('45 Summonsday 1248');
+  });
+  it('drops a bracket left open at the end of a line', () => {
+    expect(tidy('[⌛1][🟡][ Hall ]\n[Relations]\n▸Mira · friend （\n[Goals]: rest (soon)')).toContain('▸Mira · friend\n[Goals]: rest (soon)');
+  });
+});

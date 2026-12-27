@@ -78,7 +78,7 @@ Tone: warm slice of life with comedy, slow friendships, and a light mystery.`,
     ],
     endings: [
       { name: 'Festival of the Year', rarity: 'SR', when: 'the autumn festival takes place', stats: [{ stat: 'Club', op: '>=', value: 70 }], epilogue: 'The club is saved, and the last lantern goes up with everyone\'s names on it.' },
-      { name: 'The Locked Room', rarity: 'SSR', when: 'the player opens the locked room in the old library and learns what was hidden there', epilogue: 'The secret changes how the player sees the campus, and one person in it.', secret: true },
+      { name: 'The Locked Room', rarity: 'SSR', when: 'the player opens the locked room in the old library and learns what was hidden there', turn: 15, epilogue: 'The secret changes how the player sees the campus, and one person in it.', secret: true },
       { name: 'Repeating the Year', rarity: 'N', stats: [{ stat: 'Grades', op: '<=', value: 0 }], epilogue: 'Orientation week comes round again, and this time they know the map by heart.' },
     ],
   },
