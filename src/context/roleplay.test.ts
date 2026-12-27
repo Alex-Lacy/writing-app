@@ -125,3 +125,8 @@ it('fills the item label in itself', () => {
   expect(layoutFor(rp({ player: { id: 'p', name: 'Chad', gear: 'Holy sword (crownslayer): anti-structure burst' } }), 1)).toContain('[Holy sword]: ');
   expect(layoutFor(rp(), 1)).toContain('[Best item or skill]: ');
 });
+it('keeps a turn limit out of what the story model has to judge', async () => {
+  const { readEndings } = await import('./roleplayParts');
+  expect(readEndings([{ name: 'Quiet', when: 'turn 40 or later', turn: 40 }], [])[0]).toMatchObject({ turn: 40, when: undefined });
+  expect(readEndings([{ name: 'Truth', when: 'the bell rings on turn 40', turn: 40 }], [])[0].when).toBe('the bell rings on turn 40');
+});

@@ -44,7 +44,8 @@ export function readEndings(raw: unknown, stats: RpStat[], now: RpEnding[] = [])
     id: now.find((x) => same(x.name, str(e.name)))?.id ?? uid(),
     name: str(e.name),
     rarity: (['N', 'R', 'SR', 'SSR'].includes(str(e.rarity)) ? str(e.rarity) : 'R') as Rarity,
-    when: str(e.when) || undefined,
+    // "Turn 40 or later" is already the turn limit; as something for the story model to judge it could hold the ending back.
+    when: (Number(e.turn) > 0 && /^(?:at |from |after |not before )?turn \d+(?: or later| onwards?)?\.?$/i.test(str(e.when)) ? '' : str(e.when)) || undefined,
     turn: num(e.turn, 0) > 0 ? num(e.turn, 0) : undefined,
     stats: list(e.stats).flatMap((c) => {
       const s = stats.find((x) => same(x.name, str(c.stat)));
