@@ -160,7 +160,7 @@ export async function inventPlayer(chatId: string) {
   if (now) await updateRoleplay({ player: fillPlayer(now.player, got) }, chatId);
 }
 
-const GAME = `You set up role-playing games. From the player's idea, design a game they can start at once: a world with tension in it, a few stats that will matter in play, and endings that are clearly different from each other. Every character is an adult (in a school or academy too). Write to the game master, not the player.
+const GAME = `You set up role-playing games. From the player's idea, design a game they can start at once: a world with tension in it, a few stats that will matter in play, and endings that are clearly different from each other. Every character is an adult (in a school or academy too). Write to the game master, not the player. Outside "player", never give the player's character a name: write "the player's character" (the player can rename them later).
 Reply with JSON only:
 {"title":"<2 to 5 words>",
 "background":"<the world, the player's situation, 3 to 5 named characters with what they want, and the tone; 150 to 300 words>",

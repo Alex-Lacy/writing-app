@@ -239,7 +239,8 @@ const ITEM_SLOT = '{name of their best item or skill}';
 /** What the player's first piece of gear (or ability) is called: "Holy sword" from "Holy sword: a longsword with…". */
 function itemName(p: Player): string | undefined {
   const first = (p.gear?.trim() || p.abilities?.trim() || '').split(/[:;,.(\n–—]/)[0].trim();
-  return first && first.length <= 40 ? first : undefined;
+  const name = first.replace(/^(?:an?|the)\s+/i, '');
+  return name && name.length <= 40 ? name[0].toUpperCase() + name.slice(1) : undefined;
 }
 
 /** The status layout with the app's own parts filled in. */
