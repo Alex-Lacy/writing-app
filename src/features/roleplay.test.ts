@@ -14,8 +14,9 @@ vi.mock('../providers/openai', async (orig) => ({
   },
 }));
 
-const { newChat, send, useStore, updateChat, regenerate, continueReply } = await import('../store/store');
+const { swipe, deleteFrom, duplicateChat, editMessage, newChat, send, useStore, updateChat, regenerate, continueReply } = await import('../store/store');
 const { updateRoleplay, playEnding, readGame, applyGame, applyStarter, editStatus } = await import('./roleplay');
+const { statValues } = await import('../context/roleplay');
 const { fillPlayer } = await import('../context/roleplayParts');
 const { toSuggestions } = await import('./updates');
 const { helpersFor } = await import('./helper');
@@ -161,5 +162,32 @@ describe('Helpers in a game', () => {
     expect(helpersFor(true).slice(0, 2).map((h) => h.id)).toEqual(['helper-gm', 'helper-character']);
     expect(helpersFor(false).some((h) => h.roleplay)).toBe(false);
     expect(setupText(chat())).toContain('The End');
+  });
+});
+
+describe('the state of the game follows the messages', () => {
+  const blocks = (hp: number) => `\n\n\`\`\`INFO\n[⌛9][🟢][ Hall ]\n[Stats]: HP ${hp}/100\n\`\`\`\n\`\`\`CHOICES\n1. I go on.\n\`\`\``;
+  const hp = () => statValues(useStore.getState().chats.find((c) => c.id === useStore.getState().currentChatId)!.roleplay!, useStore.getState().messages).hp;
+  const turnOf = () => last().swipes[last().activeSwipe].status!.match(/⌛(\d+)/)![1];
+  it('through retry, swipe, edit, branch and delete', async () => {
+    answers = [90, 60, 75, 50].map((n) => `HP ${n}.${blocks(n)}`);
+    await send('');
+    await send('I fight.');
+    expect([hp(), turnOf()]).toEqual([60, '2']);
+    await regenerate(last().id);
+    expect([hp(), turnOf()]).toEqual([75, '2']);
+    expect(calls[2]).toContain('Stats before this turn: HP 90/100'); // not what the retried version made of it
+    await swipe(last().id, -1);
+    expect(hp()).toBe(60);
+    await editMessage(last().id, 'Reworded.');
+    expect(hp()).toBe(60);
+    const [first] = useStore.getState().messages;
+    await duplicateChat(first.chatId, first.id);
+    expect([hp(), turnOf()]).toEqual([90, '1']);
+    await send('I hide.');
+    expect(calls[3]).toContain('Roleplay, turn 2.');
+    expect(hp()).toBe(50);
+    await deleteFrom(useStore.getState().messages[1].id);
+    expect(hp()).toBe(90);
   });
 });

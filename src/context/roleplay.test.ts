@@ -117,3 +117,11 @@ it('counts turns from the replies, not endings', () => {
   expect(turnAfter([msg('assistant', {}), msg('user', {}), msg('assistant', { ending: 'x' })])).toBe(2);
   expect(viewReply({ content: 'Hi', status: 'S' })).toEqual({ prose: 'Hi', status: 'S', choices: undefined });
 });
+it('drops a stray fence between the story and the blocks', () => {
+  expect(splitReply('She nods.\n\n```\n\n```INFO\n[⌛2]\n```').prose).toBe('She nods.');
+  expect(splitReply('```\na sign\n```\nShe nods.\n```INFO\n[⌛2]\n```').prose).toBe('```\na sign\n```\nShe nods.');
+});
+it('fills the item label in itself', () => {
+  expect(layoutFor(rp({ player: { id: 'p', name: 'Chad', gear: 'Holy sword (crownslayer): anti-structure burst' } }), 1)).toContain('[Holy sword]: ');
+  expect(layoutFor(rp(), 1)).toContain('[Best item or skill]: ');
+});

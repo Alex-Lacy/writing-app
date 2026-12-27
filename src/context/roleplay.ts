@@ -81,6 +81,8 @@ export function splitReply(text: string): SplitReply {
     rest = after.slice(skip);
   }
   prose = (prose + rest).replace(/\n{3,}/g, '\n\n').trim();
+  // Models sometimes close the story with a fence of its own before the blocks.
+  if (found && (prose.match(/^[ \t]*`{3,}/gm)?.length ?? 0) % 2) prose = prose.replace(/\n?^[ \t]*`{3,}[ \t]*$(?![\s\S]*^[ \t]*`{3,})/m, '').trim();
   return found ? { found, prose, status, choices: choices?.length ? choices : undefined } : { found, prose: text };
 }
 
@@ -233,6 +235,13 @@ function rulesText(rp: Roleplay): string {
   return `[Roleplay\n${out.join('\n\n')}]`;
 }
 
+const ITEM_SLOT = '{name of their best item or skill}';
+/** What the player's first piece of gear (or ability) is called: "Holy sword" from "Holy sword: a longsword with…". */
+function itemName(p: Player): string | undefined {
+  const first = (p.gear?.trim() || p.abilities?.trim() || '').split(/[:;,.(\n–—]/)[0].trim();
+  return first && first.length <= 40 ? first : undefined;
+}
+
 /** The status layout with the app's own parts filled in. */
 export function layoutFor(rp: Roleplay, turn: number): string {
   const stats = rp.stats.length ? `[Stats]: ${rp.stats.map((s) => `${s.icon ? `${s.icon} ` : ''}${s.name} {value now}/${s.max}`).join(' ｜ ')}` : '';
@@ -241,6 +250,8 @@ export function layoutFor(rp: Roleplay, turn: number): string {
   // No stats: their line goes, with the divider under it.
   t = stats ? t.replace('{stats}', () => stats) : t.replace(/^\{stats\}\n(?:—\n)?/m, '').replace('{stats}', '');
   if (rp.player.name.trim()) t = t.replaceAll("{player's name}", rp.player.name.trim());
+  // Labels are filled in here, because smaller models copy a slot that stands where a label should.
+  t = t.replaceAll(ITEM_SLOT, itemName(rp.player) ?? 'Best item or skill');
   return t.trim();
 }
 
@@ -256,7 +267,7 @@ export function blocksAsk(rp: Roleplay, turn: number, o: { status?: boolean; cho
   }
   if (choices) parts.push(`\`\`\`CHOICES\n${Array.from({ length: rp.choices }, (_, i) => `${i + 1}. {something the player's character could do or say next}`).join('\n')}\n\`\`\``);
   return `${parts.join('\n')}
-Replace every {slot}, braces included, with what is true at the end of the scene, and keep the other labels, symbols and line order.${status ? ' For example, "[{name of item}]: {kind}" becomes "[Silver Flute]: enchanted instrument". The coloured dot is 🟢 when things are calm, 🟡 when tense, 🔴 in danger. Carry over whatever hasn\'t changed, and move time forward by as much as the scene took.' : ''}${choices ? ' Write each choice in the first person, in one short sentence, ready to send as the player\'s move; make them clearly different from each other (for example one bold, one careful, one unexpected).' : ''}`;
+Replace every {slot}, braces included, with what is true at the end of the scene, and keep the other labels, symbols and line order.${status ? ' For example, "[Arms]: {what\'s in hand, or none}" becomes "[Arms]: iron dagger". The coloured dot is 🟢 when things are calm, 🟡 when tense, 🔴 in danger. Carry over whatever hasn\'t changed, and move time forward by as much as the scene took.' : ''}${choices ? ' Write each choice in the first person and present tense, in one short sentence, ready to send as the player\'s move (like "I bow and ask her name."); make them clearly different from each other (for example one bold, one careful, one unexpected).' : ''}`;
 }
 
 /** Context blocks: the rules, character, stats and endings at the top; this turn's instructions at the very end. */
@@ -275,6 +286,7 @@ export function roleplayBlocks(rp: Roleplay | undefined, msgs: Message[], o: { c
   const lines = [`Roleplay, turn ${turn}.`];
   if (turn === 1) lines.push(rp.opening?.trim() ? `This is the first scene. It opens like this: ${rp.opening.trim()}` : 'This is the first scene: show where the player\'s character is and give them something to react to.');
   if (rp.stats.length) lines.push(`Stats before this turn: ${rp.stats.map((s) => `${s.name} ${values[s.id]}/${s.max}`).join(', ')}.`);
+  lines.push(`${POV[rp.pov ?? 'second']} Only the user decides what this character says, does and feels: stop as soon as it's their turn to answer or act.`);
   if (rp.status || rp.choices > 0) lines.push(`Write the story part first. Then finish the reply with ${rp.status && rp.choices > 0 ? 'these two blocks' : 'this block'}, after the story and not counted in its length:\n${blocksAsk(rp, turn)}`);
   tail(`[${lines.join('\n')}]`);
   return out;

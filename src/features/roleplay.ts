@@ -4,7 +4,7 @@
 import { incomplete, parseJson, runJob } from '../ai/jobs';
 import { blocksAsk, newRoleplay, playerSheet, splitReply, statValues, turnsIn, viewReply, withTurn } from '../context/roleplay';
 import { repo } from '../db/db';
-import { currentChat, newChat, replyHooks, send, stop, ui, updateChat, useStore, generate } from '../store/store';
+import { currentChat, isPhone, newChat, replyHooks, send, stop, ui, updateChat, useStore, generate } from '../store/store';
 import { activeSwipe, type Chat, type Message, type Roleplay, type Swipe } from '../types';
 import { fillPlayer, readEndings, readStats } from '../context/roleplayParts';
 import { STARTERS } from './roleplayStarters';
@@ -132,7 +132,11 @@ export async function keepPlaying(id: string) {
   if (rp) await updateRoleplay({ passed: [...new Set([...(rp.passed ?? []), id])] });
 }
 
-export const beginGame = () => send('');
+/** Starts the first scene. On a phone the Story panel covers the story, so it closes. */
+export function beginGame() {
+  if (isPhone() && useStore.getState().panel !== 'none') ui.setPanel('none');
+  return send('');
+}
 
 // ---------- Setting up ----------
 
@@ -194,7 +198,7 @@ export async function applyGame(chatId: string, g: GameSetup): Promise<SetupBefo
     ...(chat.title === 'New story' ? { title: g.title || chat.title } : {}),
     writing: { ...chat.writing, background: g.background || chat.writing.background, backgroundOff: undefined },
     tags: g.tags.length ? g.tags : chat.tags,
-    roleplay: { ...rp, on: true, stats: g.stats, endings: g.endings, opening: g.opening, aim: undefined, passed: undefined, player: fillPlayer(rp.player, g.player) },
+    roleplay: { ...rp, on: true, world: g.title || undefined, stats: g.stats, endings: g.endings, opening: g.opening, aim: undefined, passed: undefined, player: fillPlayer(rp.player, g.player) },
   }, chatId);
   return before;
 }

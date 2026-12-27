@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { clampStat, endingsReady, statIn, statusSections, turnsIn, viewReply, withoutEnding, withTurn } from '../context/roleplay';
 import { editStatus, fillBlocks, keepPlaying, playEnding } from '../features/roleplay';
-import { currentChat, send, useStore } from '../store/store';
+import { currentChat, isPhone, save, saved, send, useStore } from '../store/store';
 import { activeSwipe, type Message, type Roleplay, type RpStat } from '../types';
 
 /** Gauges for the stats a status mentions, with how far each moved since the turn before. */
@@ -25,7 +25,11 @@ export function StatBars({ stats, values, before }: { stats: RpStat[]; values: R
   );
 }
 
-/** The status block at the end of a reply. The newest is open; older ones fold to one line. */
+const OPEN = 'ui:rpStatusOpen';
+/** Whether the newest status shows whole: as last left, else open except on a phone. */
+const opensWhole = () => { const v = saved(OPEN); return v ? v === '1' : !isPhone(); };
+
+/** The status block at the end of a reply. The newest is open (on a phone: its first line and gauges); older ones fold to one line. */
 function Status({ m, rp, status, isLast, streaming }: { m: Message; rp: Roleplay; status: string; isLast: boolean; streaming: boolean }) {
   const [draft, setDraft] = useState<string>();
   const busy = useStore((s) => !!s.streamingId);
@@ -58,9 +62,11 @@ function Status({ m, rp, status, isLast, streaming }: { m: Message; rp: Roleplay
       </div>
     );
   return (
-    <details className="rp-status" open={isLast}>
-      <summary>{headText}</summary>
-      {shown.length > 0 && <StatBars stats={shown} values={values} before={before} />}
+    <details className={`rp-status${isLast ? ' newest' : ''}`} open={isLast && opensWhole()}>
+      <summary onClick={(e) => isLast && save(OPEN, (e.currentTarget.parentElement as HTMLDetailsElement).open ? '0' : '1')}>
+        <span className="rp-head">{headText}</span>
+        {shown.length > 0 && <StatBars stats={shown} values={values} before={before} />}
+      </summary>
       {sections.map((sec, i) => (
         <div key={i} className="rp-sec">
           {sec.slice(i === 0 ? 1 : 0).map((l, j) => <div key={j} className={/^[▸▹►•-]/.test(l.text) && !l.label ? 'rp-line rp-item' : 'rp-line'}>{l.label && <b>{l.label}</b>} {l.text}</div>)}
@@ -98,6 +104,20 @@ export function RoleplayFoot({ m, isLast, streaming }: { m: Message; isLast: boo
   const rp = chat?.roleplay;
   const messages = useStore((s) => (isLast ? s.messages : undefined));
   const waiting = useStore((s) => !!s.waiting || !!s.resuming || !!s.streamingId);
+  const on = !!rp?.on && isLast && m.role === 'assistant' && !waiting;
+  // Alt+1, Alt+2… play a suggested action without leaving the message box.
+  useEffect(() => {
+    if (!on) return;
+    const key = (e: KeyboardEvent) => {
+      const n = e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat ? /^Digit([1-9])$/.exec(e.code)?.[1] : undefined;
+      const text = n && viewReply(activeSwipe(m)).choices?.[Number(n) - 1];
+      if (!text || document.querySelector('.modal')) return;
+      e.preventDefault();
+      void send(text);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [on, m]);
   if (!rp?.on || m.role !== 'assistant') return null;
   const sw = activeSwipe(m);
   const { status, choices, prose } = viewReply(sw);
@@ -120,7 +140,7 @@ export function RoleplayFoot({ m, isLast, streaming }: { m: Message; isLast: boo
         <div className="rp-choices">
           {choices.map((c, i) => (
             <div key={i} className="rp-choice">
-              <button disabled={waiting} onClick={() => void send(c)}>{c}</button>
+              <button disabled={waiting} title={`Alt+${i + 1}`} aria-keyshortcuts={`Alt+${i + 1}`} onClick={() => void send(c)}>{c}</button>
               <button className="icon" disabled={streaming} title="Put it in the message box to change it first" aria-label={`Edit action ${i + 1} first`} onClick={() => useStore.setState({ toCompose: { chatId: m.chatId, text: c } })}>✎</button>
             </div>
           ))}

@@ -203,6 +203,8 @@ export interface Roleplay {
   passed?: string[];
   /** How the first scene opens. */
   opening?: string;
+  /** The ready-made or invented game it was set up from, by name. */
+  world?: string;
 }
 
 // ---------- Style modules (reusable instruction blocks, toggled per chat) ----------

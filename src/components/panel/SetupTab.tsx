@@ -1,6 +1,7 @@
 import { NumberInput } from '../NumberInput';
 import { useState } from 'react';
 import { estimateTokens } from '../../context/tokens';
+import { updateRoleplay } from '../../features/roleplay';
 import { uid } from '../../lib/id';
 import { currentChat, DEFAULT_UPDATES_EVERY, saveSettings, updateChat, upsertPreset, useStore } from '../../store/store';
 import { MATURE_PROMPT, STORY_PROMPT, type GenParams, type WritingSettings } from '../../types';
@@ -73,6 +74,12 @@ export function SetupTab() {
 
   return (
     <div className="panel-body">
+      {!chat.roleplay?.on && (
+        <div className="row small">
+          <span className="grow"><b>Roleplay mode</b> <span className="muted">is off. It plays this story as a game, with stats, endings and suggested actions.</span></span>
+          <button className="small" onClick={() => { void updateRoleplay({ on: true }); ui.setPanelTab('roleplay'); }}>Turn on</button>
+        </div>
+      )}
       <details className="section system-prompt">
         <summary><b>System prompt</b> <span className="muted small">the AI's role and rules</span></summary>
         <div className="row">

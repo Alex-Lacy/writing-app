@@ -81,7 +81,7 @@ export const MessageItem = memo(function MessageItem({ m, isLast, outOfContext }
     <div className={`msg msg-${m.role}${outOfContext ? ' msg-out' : ''}${isLast ? ' msg-last' : ''}`} data-mid={m.id} tabIndex={-1}>
       <div className="msg-head">
         {player?.picture && <img className="rp-face" src={player.picture} alt="" />}
-        <span className="msg-role">{m.role === 'assistant' ? modelLabel(model) : m.role === 'user' ? player?.name.trim() || 'You' : 'System'}</span>
+        <span className="msg-role" title={playing && m.role === 'assistant' ? modelLabel(model) : undefined}>{m.role === 'assistant' ? (playing ? 'Narrator' : modelLabel(model)) : m.role === 'user' ? player?.name.trim() || 'You' : 'System'}</span>
         {sw.usage?.cost !== undefined && !streaming && (
           <span className="muted tiny msg-cost" title={`What this version cost to write${sw.usage.costEstimated ? ' (an estimate from the list price; the real charge can be lower)' : ''}.${sw.usage.prompt ? ` ${sw.usage.prompt.toLocaleString()} tokens sent${sw.usage.cached ? ` (${sw.usage.cached.toLocaleString()} at the cheaper repeated-text rate)` : ''}, ${(sw.usage.completion ?? 0).toLocaleString()} written.` : ''}`}>
             {sw.usage.costEstimated ? '~' : ''}{money(sw.usage.cost)}

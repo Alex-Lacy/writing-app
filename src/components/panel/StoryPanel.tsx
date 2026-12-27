@@ -1,5 +1,5 @@
 import { countWords } from '../../context/length';
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import { currentChat, saveSettings, ui, useStore, type PanelTab } from '../../store/store';
 import { activeSwipe, type Message } from '../../types';
 import { CodexTab } from './CodexTab';
@@ -18,8 +18,8 @@ function wordsIn(m: Message) {
 }
 
 const TABS: [PanelTab, string][] = [
+  ['roleplay', 'Roleplay'], // roleplay stories only
   ['setup', 'Setup'],
-  ['roleplay', 'Roleplay'],
   ['codex', 'Codex'],
   ['helper', 'Helper'],
   ['filter', 'Clichés'],
@@ -28,7 +28,8 @@ const TABS: [PanelTab, string][] = [
 
 /** The right-hand panel: everything that shapes one story, one tab per tool. */
 export function StoryPanel() {
-  const tab = useStore((s) => s.panelTab);
+  const playing = useStore((s) => !!currentChat(s)?.roleplay?.on);
+  const tab = useStore((s) => (s.panelTab === 'roleplay' && !playing ? 'setup' : s.panelTab));
   const popped = useStore((s) => s.helperPopped);
   const chat = useStore((s) => currentChat(s));
   const pending = useStore((s) => s.suggestions.filter((x) => x.chatId === s.currentChatId && x.status === 'pending').length);
@@ -36,6 +37,24 @@ export function StoryPanel() {
   const width = useStore((s) => s.settings.panelWidth);
   const wide = useStore((s) => !!s.settings.panelWide);
   const ref = useRef<HTMLElement>(null);
+  const tabs = useRef<HTMLElement>(null);
+  const has = !!chat;
+  // The tabs are one scrolling row: keep the open one in view, and fade the edge that hides more.
+  useEffect(() => {
+    const nav = tabs.current;
+    if (!nav) return;
+    const fade = () => {
+      nav.classList.toggle('more-left', nav.scrollLeft > 4);
+      nav.classList.toggle('more-right', nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 4);
+    };
+    const on = nav.querySelector<HTMLElement>('.active');
+    if (on) nav.scrollLeft = on.offsetLeft - nav.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
+    fade();
+    nav.addEventListener('scroll', fade);
+    const size = new ResizeObserver(fade);
+    size.observe(nav);
+    return () => { nav.removeEventListener('scroll', fade); size.disconnect(); };
+  }, [tab, has, playing, pending]);
   if (!chat) return null;
 
   // Drag the left edge to resize (desktop); the width is remembered.
@@ -69,8 +88,8 @@ export function StoryPanel() {
         <button className="icon panel-wide" onClick={() => void saveSettings({ panelWide: !wide || undefined })} title={wide ? 'Back to the narrow panel' : 'Widen the panel to half the window'}>{wide ? '⇥' : '⇤'}</button>
         <button className="icon" onClick={() => ui.setPanel('none')} title="Close">✕</button>
       </header>
-      <nav className="tabs panel-tabs">
-        {TABS.map(([id, label]) => (
+      <nav ref={tabs} className="tabs panel-tabs">
+        {TABS.filter(([id]) => id !== 'roleplay' || playing).map(([id, label]) => (
           <button key={id} className={`tab${tab === id ? ' active' : ''}`} onClick={() => ui.setPanelTab(id)}>
             {label}
             {id === 'suggestions' && pending > 0 && <span className="badge">{pending}</span>}

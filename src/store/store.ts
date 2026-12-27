@@ -126,9 +126,12 @@ const set = useStore.setState;
 export function saved(key: string): string | undefined {
   try { return localStorage.getItem(key) ?? undefined; } catch { return undefined; }
 }
-function save(key: string, value: string) {
+export function save(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* storage unavailable */ }
 }
+
+/** A narrow window, where the Story panel covers the story. */
+export const isPhone = () => typeof matchMedia !== 'undefined' && matchMedia('(max-width: 860px)').matches;
 
 export const currentChat = (s: State = get()) => s.chats.find((c) => c.id === s.currentChatId);
 

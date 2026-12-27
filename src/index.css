@@ -241,8 +241,12 @@ button.stop { background: var(--danger); color: #fff; border-color: var(--danger
 .wt-block p { margin: 4px 0 6px; }
 
 /* ---------- Phase 2: Story panel, cards, Codex, Helpers, Library ---------- */
-.panel-tabs { padding: 6px 8px; border-bottom: 1px solid var(--line); gap: 2px; }
-.panel-tabs .tab { font-size: 13px; padding: 4px 8px; }
+.panel-tabs { padding: 6px 8px; border-bottom: 1px solid var(--line); gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.panel-tabs::-webkit-scrollbar { display: none; }
+.panel-tabs.more-right { mask-image: linear-gradient(to left, transparent, #000 36px); }
+.panel-tabs.more-left { mask-image: linear-gradient(to right, transparent, #000 36px); }
+.panel-tabs.more-left.more-right { mask-image: linear-gradient(to right, transparent, #000 36px calc(100% - 36px), transparent); }
+.panel-tabs .tab { font-size: 13px; padding: 4px 8px; flex: none; }
 .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--accent, #5b8def); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
 .panel-btn { position: relative; }
 .panel-btn .badge { position: absolute; top: -4px; right: -6px; margin: 0; }
@@ -496,13 +500,18 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 :root { --c-roleplay: #8f86d6; }
 .src-roleplay { --c: var(--c-roleplay); }
 .rar-N { --rar: #8a8f9c; } .rar-R { --rar: #5b93d1; } .rar-SR { --rar: #a978d6; } .rar-SSR { --rar: #d19a3a; }
+/* The accent and muted colours, darkened (or lightened) enough to read at this size in every theme. */
+.messages { --rp-label: color-mix(in srgb, var(--accent) 78%, var(--fg)); --rp-soft: color-mix(in srgb, var(--muted) 75%, var(--fg)); }
 .rp-status { margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg2); font: 14px/1.5 var(--sans); overflow-wrap: anywhere; }
-.rp-status > summary { cursor: pointer; padding: 8px 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.rp-status[open] > summary { border-bottom: 1px solid var(--line); color: var(--fg); }
+.rp-status > summary { cursor: pointer; padding: 8px 12px; color: var(--rp-soft); font-variant-numeric: tabular-nums; }
+.rp-status[open] > summary { border-bottom: 1px solid var(--line); }
+.rp-status[open] > summary, .rp-status.newest > summary { color: var(--fg); }
+.rp-status:not([open], .newest) .rp-stats { display: none; }
+.rp-status .rp-stats { padding: 8px 0 2px; }
 .rp-sec { padding: 8px 12px; border-top: 1px solid var(--line); }
 .rp-sec:empty { display: none; }
 .rp-status > summary + .rp-sec { border-top: none; }
-.rp-line b { color: var(--accent); font-weight: 600; margin-right: 4px; }
+.rp-line b { color: var(--rp-label); font-weight: 600; margin-right: 4px; }
 .rp-item { padding-left: 1em; text-indent: -1em; }
 .rp-status-edit { padding: 8px 12px; }
 .rp-status-edit textarea { font-size: 14px; }
@@ -516,12 +525,12 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 @media (prefers-reduced-motion: reduce) { .rp-bar > span { transition: none; } }
 .rp-tools { display: flex; gap: 2px; flex-wrap: wrap; margin-top: 4px; }
 .rp-status .rp-tools { padding: 0 6px 6px; margin: 0; }
-.rp-tools button { font-size: 12px; padding: 2px 8px; border: none; color: var(--muted); }
+.rp-tools button { font-size: 12px; padding: 2px 8px; border: none; color: var(--rp-soft); }
 .rp-tools button:hover:not(:disabled) { color: var(--fg); }
 .rp-choices { display: grid; gap: 6px; margin-top: 10px; }
 .rp-choice { display: flex; gap: 2px; align-items: stretch; }
 .rp-choice > button:first-child { flex: 1; min-width: 0; min-height: 44px; white-space: normal; text-align: left; font-size: 14px; padding: 8px 14px; background: var(--bg2); }
-.rp-choice > .icon { color: var(--muted); min-width: 40px; }
+.rp-choice > .icon { color: var(--rp-soft); min-width: 40px; }
 .rp-ending { margin-top: 10px; padding: 10px 14px; border: 1px solid var(--rar); border-radius: 10px; background: color-mix(in srgb, var(--rar) 12%, var(--bg)); }
 .rp-ending .row { margin-bottom: 0; }
 .rp-rarity { display: inline-block; font: 700 11px/18px var(--sans); padding: 0 6px; border-radius: 4px; color: var(--rar); border: 1px solid var(--rar); }
@@ -545,3 +554,8 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 .rp-stat-form span { color: var(--muted); }
 .rp-layout { font-size: 13px; }
 .rp-begin { position: sticky; bottom: -12px; padding: 10px 0 12px; background: var(--bg2); }
+/* Phones: iPhone Safari zooms the page into any box with text under 16px. */
+@media (max-width: 860px) { .rp-panel input, .rp-panel select, .rp-panel textarea, .rp-status-edit textarea { font-size: 16px; } }
+@media (max-width: 860px), (pointer: coarse) { .rp-tools button, .rp-item-edit > button.link { min-height: 44px; font-size: 13px; } .rp-choice > .icon { min-width: 44px; } }
+.rp-begin p { margin: 0 0 6px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

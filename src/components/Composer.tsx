@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { LENGTH_BUCKETS, LENGTH_ORDER, type LengthBucket } from '../context/length';
-import { cancelResume, cancelWait, currentChat, insertMessage, modelFor, readyToWrite, send, stop, ui, updateChat, useStore } from '../store/store';
+import { isPhone, cancelResume, cancelWait, currentChat, insertMessage, modelFor, readyToWrite, send, stop, ui, updateChat, useStore } from '../store/store';
 import type { Attachment, ThinkingMode } from '../types';
 import { readAttachment } from '../lib/attach';
 import { useDraft } from './useDraft';
@@ -9,7 +9,6 @@ import { useDraft } from './useDraft';
 const FOLD_AFTER_PX = 240;
 /** A flick keeps the story moving for a while after the finger lifts; that still counts as the reader scrolling. */
 const MOMENTUM_MS = 1500;
-const phone = () => typeof matchMedia !== 'undefined' && matchMedia('(max-width: 860px)').matches;
 /**
  * The on-screen keyboard covers part of the page, so the reader is writing. Focus alone doesn't say:
  * Android keeps the box focused after the keyboard is put away.
@@ -97,7 +96,7 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
       last = top;
       const now = Date.now();
       // Only the reader's own scrolling counts, not the view following a reply as it is written.
-      if (!(touching || now - touchEnd < MOMENTUM_MS || now - wheel < 300) || !phone()) return;
+      if (!(touching || now - touchEnd < MOMENTUM_MS || now - wheel < 300) || !isPhone()) return;
       const toEnd = el.scrollHeight - top - el.clientHeight;
       if (state.current.away) {
         if (toEnd < 8) {
@@ -145,7 +144,7 @@ export function Composer({ scroller }: { scroller?: RefObject<HTMLElement | null
 
   const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
   // Phones: the box is narrow, and a long hint wraps into three lines and makes it that tall.
-  const narrow = phone();
+  const narrow = isPhone();
   const playing = !!chat?.roleplay?.on;
 
   return (

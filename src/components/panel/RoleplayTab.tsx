@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { conditionText, DEFAULT_LAYOUT, endingsPlayed, newRoleplay, statValues, turnsIn } from '../../context/roleplay';
 import { applyStarter, beginGame, inventGame, inventPlayer, playEnding, updateRoleplay, type SetupBefore } from '../../features/roleplay';
 import { STARTERS } from '../../features/roleplayStarters';
 import { readPortrait } from '../../lib/attach';
 import { uid } from '../../lib/id';
-import { currentChat, saveSettings, ui, updateChat, useStore } from '../../store/store';
+import { currentChat, save, saved, saveSettings, ui, updateChat, useStore } from '../../store/store';
 import type { Player, Rarity, Roleplay, RpEnding, RpStat } from '../../types';
 import { NumberInput } from '../NumberInput';
 import { StatBars } from '../StatusCard';
@@ -28,13 +28,35 @@ export function RoleplayTab() {
       <p className="muted small">Plays the story as a game: you are one character, the AI runs everyone else. Replies end with a status block and actions to pick from.</p>
       {rp.on && (
         <>
-          <GameSetup key={chat.id} chatId={chat.id} hasWorld={!!chat.writing.background.trim() || rp.stats.length > 0 || rp.endings.length > 0} started={started} />
-          <PlayerSection key={`p-${chat.id}`} chatId={chat.id} p={rp.player} set={(player) => set({ player })} />
-          <StatsSection rp={rp} set={set} />
-          <EndingsSection rp={rp} set={set} />
-          <RepliesSection rp={rp} set={set} />
+          {started ? (
+            <>
+              <StatsSection rp={rp} set={set} />
+              <EndingsSection rp={rp} set={set} />
+              <Fold id="player" title="Your character" hint={rp.player.name}>
+                <PlayerBasics key={chat.id} chatId={chat.id} p={rp.player} set={(player) => set({ player })} />
+                <PlayerRest p={rp.player} set={(player) => set({ player })} />
+              </Fold>
+              <RepliesSection rp={rp} set={set} />
+              <GameSetup key={chat.id} chatId={chat.id} world={rp.world} hasWorld started />
+            </>
+          ) : (
+            <>
+              <GameSetup key={chat.id} chatId={chat.id} world={rp.world} hasWorld={!!chat.writing.background.trim() || rp.stats.length > 0 || rp.endings.length > 0} started={false} />
+              <div className="section rp-block">
+                <b>Your character</b>
+                <PlayerBasics key={chat.id} chatId={chat.id} p={rp.player} set={(player) => set({ player })} />
+              </div>
+              <Fold id="more" title="More" hint="looks, abilities, stats, endings, replies">
+                <PlayerRest p={rp.player} set={(player) => set({ player })} />
+                <StatsSection rp={rp} set={set} />
+                <EndingsSection rp={rp} set={set} />
+                <RepliesSection rp={rp} set={set} />
+              </Fold>
+            </>
+          )}
           {!started && (
             <div className="rp-begin">
+              {!rp.player.name.trim() && <p className="muted small">Your character has no name yet. Give them one above, or begin and be surprised.</p>}
               <button className="primary wide" disabled={busy} onClick={() => void beginGame()}>▶ Begin the game</button>
             </div>
           )}
@@ -44,7 +66,19 @@ export function RoleplayTab() {
   );
 }
 
-function GameSetup({ chatId, hasWorld, started }: { chatId: string; hasWorld: boolean; started: boolean }) {
+/** A section that remembers whether it was left open. */
+function Fold({ id, title, hint, open = false, children }: { id: string; title: string; hint?: ReactNode; open?: boolean; children: ReactNode }) {
+  const key = `ui:rp:${id}`;
+  const was = saved(key);
+  return (
+    <details className="section rp-block" open={was ? was === '1' : open}>
+      <summary onClick={(e) => save(key, (e.currentTarget.parentElement as HTMLDetailsElement).open ? '0' : '1')}><b>{title}</b> {hint && <span className="muted small">{hint}</span>}</summary>
+      {children}
+    </details>
+  );
+}
+
+function GameSetup({ chatId, world, hasWorld, started }: { chatId: string; world?: string; hasWorld: boolean; started: boolean }) {
   const [idea, setIdea] = useDraft(`rp-idea:${chatId}`);
   const [working, setWorking] = useState(false);
   const [undo, setUndo] = useState<SetupBefore>();
@@ -61,7 +95,7 @@ function GameSetup({ chatId, hasWorld, started }: { chatId: string; hasWorld: bo
   };
   return (
     <details className="section rp-block" open={!hasWorld && !started}>
-      <summary><b>World</b> <span className="muted small">start from a ready-made game, or describe one</span></summary>
+      <summary><b>World</b> {world ? <>{world} <span className="muted small">open to change it</span></> : <span className="muted small">start from a ready-made game, or describe one</span>}</summary>
       <div className="rp-starters">
         {STARTERS.map((s) => (
           <button key={s.id} disabled={working} onClick={() => void run(() => applyStarter(chatId, s.id))}><b>{s.title}</b><span className="muted small">{s.blurb}</span></button>
@@ -90,10 +124,15 @@ const FIELDS: { key: Exclude<keyof Player, 'id' | 'picture'>; label: string; hin
   { key: 'gear', label: 'Gear', hint: 'Holy sword (crownslayer longsword): anti-structure burst of magic', long: true },
 ];
 
-function PlayerSection({ chatId, p, set }: { chatId: string; p: Player; set: (p: Player) => void }) {
-  const saved = useStore((s) => s.settings.players) ?? [];
+const Line = ({ f, p, set }: { f: (typeof FIELDS)[number]; p: Player; set: (p: Player) => void }) => (
+  <label className="rp-field"><span>{f.label}</span><input value={p[f.key] ?? ''} placeholder={f.hint} onChange={(e) => set({ ...p, [f.key]: e.target.value })} /></label>
+);
+const BASICS = FIELDS.filter((f) => f.key === 'name' || f.key === 'role');
+
+/** Who you are, in the few fields a game needs to start. */
+function PlayerBasics({ chatId, p, set }: { chatId: string; p: Player; set: (p: Player) => void }) {
+  const players = useStore((s) => s.settings.players) ?? [];
   const [working, setWorking] = useState(false);
-  const [kept, setKept] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const invent = async () => {
     setWorking(true);
@@ -105,15 +144,13 @@ function PlayerSection({ chatId, p, set }: { chatId: string; p: Player; set: (p:
       setWorking(false);
     }
   };
-  const inLibrary = saved.some((x) => x.id === p.id);
   return (
-    <details className="section rp-block" open>
-      <summary><b>Your character</b> {p.name && <span className="muted small">{p.name}</span>}</summary>
-      {saved.length > 0 && (
+    <>
+      {players.length > 0 && (
         <div className="row">
-          <select aria-label="Use a saved character" value="" onChange={(e) => { const x = saved.find((y) => y.id === e.target.value); if (x) set({ ...x }); }}>
+          <select aria-label="Use a saved character" value="" onChange={(e) => { const x = players.find((y) => y.id === e.target.value); if (x) set({ ...x }); }}>
             <option value="">Use a saved character…</option>
-            {saved.map((x) => <option key={x.id} value={x.id}>{x.name || 'Unnamed'}</option>)}
+            {players.map((x) => <option key={x.id} value={x.id}>{x.name || 'Unnamed'}</option>)}
           </select>
         </div>
       )}
@@ -125,26 +162,36 @@ function PlayerSection({ chatId, p, set }: { chatId: string; p: Player; set: (p:
           if (f) await readPortrait(f).then((picture) => set({ ...p, picture }), showError);
         }} />
         <div className="grow">
-          {FIELDS.slice(0, 4).map((f) => (
-            <label key={f.key} className="rp-field"><span>{f.label}</span><input value={p[f.key] ?? ''} placeholder={f.hint} onChange={(e) => set({ ...p, [f.key]: e.target.value })} /></label>
-          ))}
+          {BASICS.map((f) => <Line key={f.key} f={f} p={p} set={set} />)}
+          <button className="small" disabled={working} onClick={() => void invent()} title="Keeps what you wrote and makes up the rest of the character to fit the world">{working ? <><span className="spinner" /> Thinking…</> : p.name.trim() ? 'Fill in the blanks' : 'Surprise me'}</button>
         </div>
       </div>
-      {FIELDS.slice(4).map((f) => (
+      <p className="muted small">Not sure who to be? The <button className="link small" onClick={() => ui.openHelper('helper-character')}>Character maker Helper</button> works it out with you.</p>
+    </>
+  );
+}
+
+/** The rest of the sheet, and keeping the character for other stories. */
+function PlayerRest({ p, set }: { p: Player; set: (p: Player) => void }) {
+  const players = useStore((s) => s.settings.players) ?? [];
+  const [kept, setKept] = useState(false);
+  const inLibrary = players.some((x) => x.id === p.id);
+  return (
+    <>
+      <div className="grid2">{FIELDS.filter((f) => !f.long && !BASICS.includes(f)).map((f) => <Line key={f.key} f={f} p={p} set={set} />)}</div>
+      {FIELDS.filter((f) => f.long).map((f) => (
         <label key={f.key} className="field"><span>{f.label}</span><textarea rows={2} value={p[f.key] ?? ''} placeholder={f.hint} onChange={(e) => set({ ...p, [f.key]: e.target.value })} /></label>
       ))}
-      <p className="muted small">Not sure who to be? The <button className="link small" onClick={() => ui.openHelper('helper-character')}>Character maker Helper</button> works it out with you.</p>
       <div className="row">
-        <button className="small" disabled={working} onClick={() => void invent()} title="Keeps what you wrote and makes up the rest to fit the world">{working ? <><span className="spinner" /> Thinking…</> : 'Fill in the blanks'}</button>
         <button className="small ghost" disabled={!p.name.trim()} title="Keep this character to use in other stories" onClick={() => {
-          void saveSettings({ players: [...saved.filter((x) => x.id !== p.id), p] });
+          void saveSettings({ players: [...players.filter((x) => x.id !== p.id), p] });
           setKept(true);
           setTimeout(() => setKept(false), 1500);
         }}>{kept ? 'Saved' : inLibrary ? 'Update saved character' : 'Save character'}</button>
-        {inLibrary && <button className="small ghost" onClick={() => confirm(`Remove ${p.name || 'this character'} from your saved characters? This story keeps its copy.`) && void saveSettings({ players: saved.filter((x) => x.id !== p.id) })}>Remove from saved</button>}
+        {inLibrary && <button className="small ghost" onClick={() => confirm(`Remove ${p.name || 'this character'} from your saved characters? This story keeps its copy.`) && void saveSettings({ players: players.filter((x) => x.id !== p.id) })}>Remove from saved</button>}
         {p.picture && <button className="small ghost" onClick={() => set({ ...p, picture: undefined })}>Remove picture</button>}
       </div>
-    </details>
+    </>
   );
 }
 
@@ -155,8 +202,7 @@ function StatsSection({ rp, set }: { rp: Roleplay; set: (p: Partial<Roleplay>) =
   const [open, setOpen] = useState<string>();
   const edit = (s: RpStat) => set({ stats: swap(rp.stats, s) });
   return (
-    <details className="section rp-block" open={rp.stats.length > 0}>
-      <summary><b>Stats</b> <span className="muted small">{rp.stats.length ? `turn ${turnsIn(messages)}` : 'health, reputation, affection…'}</span></summary>
+    <Fold id="stats" title="Stats" hint={rp.stats.length ? `turn ${turnsIn(messages)}` : 'health, reputation, affection…'} open>
       {rp.stats.length > 0 && <StatBars stats={rp.stats} values={statValues(rp, messages)} />}
       {rp.stats.map((s) => (
         <div key={s.id} className="rp-item-edit">
@@ -179,7 +225,7 @@ function StatsSection({ rp, set }: { rp: Roleplay; set: (p: Partial<Roleplay>) =
         </div>
       ))}
       <button className="small ghost" onClick={() => { const s: RpStat = { id: uid(), name: '', min: 0, max: 100, start: 50 }; set({ stats: [...rp.stats, s] }); setOpen(s.id); }}>+ Add a stat</button>
-    </details>
+    </Fold>
   );
 }
 
@@ -193,8 +239,7 @@ function EndingsSection({ rp, set }: { rp: Roleplay; set: (p: Partial<Roleplay>)
   const edit = (e: RpEnding) => set({ endings: swap(rp.endings, e) });
   const nameOf = (e: RpEnding) => (e.secret && !played.has(e.id) ? '??? (secret)' : e.name || 'New ending');
   return (
-    <details className="section rp-block" open={rp.endings.length > 0}>
-      <summary><b>Endings</b> <span className="muted small">{rp.endings.length ? `${rp.endings.filter((e) => played.has(e.id)).length} of ${rp.endings.length} played` : 'where the game can lead'}</span></summary>
+    <Fold id="endings" title="Endings" hint={rp.endings.length ? `${rp.endings.filter((e) => played.has(e.id)).length} of ${rp.endings.length} played` : 'where the game can lead'} open>
       {rp.endings.length > 0 && (
         <div className="grid2">
           <label className="field"><span>Steer towards</span>
@@ -248,14 +293,13 @@ function EndingsSection({ rp, set }: { rp: Roleplay; set: (p: Partial<Roleplay>)
         </div>
       ))}
       <button className="small ghost" onClick={() => { const e: RpEnding = { id: uid(), name: '', rarity: 'R' }; set({ endings: [...rp.endings, e] }); setOpen(e.id); }}>+ Add an ending</button>
-    </details>
+    </Fold>
   );
 }
 
 function RepliesSection({ rp, set }: { rp: Roleplay; set: (p: Partial<Roleplay>) => void }) {
   return (
-    <details className="section rp-block">
-      <summary><b>Replies</b> <span className="muted small">status layout, actions, point of view, opening</span></summary>
+    <Fold id="replies" title="Replies" hint="status layout, actions, point of view, opening">
       <div className="grid2">
         <label className="field"><span>Suggested actions</span>
           <select value={rp.choices} onChange={(e) => set({ choices: Number(e.target.value) })}>{[0, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n || 'None'}</option>)}</select>
@@ -277,6 +321,6 @@ function RepliesSection({ rp, set }: { rp: Roleplay; set: (p: Partial<Roleplay>)
           {rp.layout !== undefined && <button className="small ghost" onClick={() => set({ layout: undefined })}>Back to the built-in layout</button>}
         </>
       )}
-    </details>
+    </Fold>
   );
 }
