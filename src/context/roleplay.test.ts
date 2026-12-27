@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message, Roleplay, Swipe } from '../types';
-import { attachBlocks, blocksAsk, endingsReady, hideOpenFence, layoutFor, newRoleplay, roleplayBlocks, splitReply, statIn, statusSections, statValues, turnAfter, viewReply, withTurn } from './roleplay';
+import { attachBlocks, blocksAsk, endingsReady, hideOpenFence, layoutFor, newRoleplay, roleplayBlocks, splitReply, statIn, statusUsable, statusSections, statValues, tidyStatus, turnAfter, viewReply, withoutSlots, withTurn } from './roleplay';
 
 const INFO = `[⌛2][🟢][ Origin Era March 2, 1247 ｜ Mon ｜ 11:14 AM ｜ Training Grounds ｜ ☀️ ]
 —
@@ -129,4 +129,37 @@ it('keeps a turn limit out of what the story model has to judge', async () => {
   const { readEndings } = await import('./roleplayParts');
   expect(readEndings([{ name: 'Quiet', when: 'turn 40 or later', turn: 40 }], [])[0]).toMatchObject({ turn: 40, when: undefined });
   expect(readEndings([{ name: 'Truth', when: 'the bell rings on turn 40', turn: 40 }], [])[0].when).toBe('the bell rings on turn 40');
+});
+
+describe('what smaller models get wrong in long games', () => {
+  it('takes copied instructions out of the story', () => {
+    const leaked = `"Shouldn't you be in your cell?"\n\n[Roleplay, turn 6.\nStats before this turn: HP 70/100.\nAddress the player's character as "you".\nWrite the story part first. Then finish the reply with these two blocks, after the story and not counted in its length:\n\`\`\`INFO\n${INFO}\n\`\`\``;
+    expect(splitReply(leaked)).toMatchObject({ prose: '"Shouldn\'t you be in your cell?"', status: INFO });
+    expect(splitReply('She waits.\n\n[Roleplay, turn 6.\nStats before this turn: HP 7').prose).toBe('She waits.');
+  });
+  it('takes status lines without a block off the end of the story, and nothing else', () => {
+    expect(splitReply('You catch your breath.\n\n[Arms]: empty hands\n—\n[Stats]: HP 95/100\n—\n[Relations]:\n▸Lord Harrow · enemy · 〈angry · 😡〉\n—\n[Goals]: hide').prose).toBe('You catch your breath.');
+    expect(splitReply(`You climb.\n\n[Rin]: female ｜ 28\n[Arms]: a journal\n\n\`\`\`INFO\n${INFO}\n\`\`\``)).toMatchObject({ prose: 'You climb.', status: INFO });
+    for (const story of ['A window opens.\n\n[System]: Quest accepted.', 'He reads the sign.\n\n[Arms]: none allowed\n\nYou walk on.', 'One.\n\n—\n\nTwo.']) expect(splitReply(story)).toEqual({ found: false, prose: story });
+  });
+  it('knows the labels of a layout of your own', () => {
+    expect(splitReply('You rest.\n[Hunger]: low', '[⌛{turn}]\n[Hunger]: {level}').prose).toBe('You rest.');
+  });
+  const copied = '[⌛1][🟡][ era and date ｜ weekday ｜ time ｜ place ｜ weather emoji ]\n—\n[Rin]: female ｜ 28\n[Arms]: none\n▸name · who they are to the player · 〈bond · 😐〉\n[Goals]: what the player is working towards now; what\'s next';
+  it('leaves out slots that were copied instead of filled in', () => {
+    const t = withoutSlots(copied);
+    expect(t).toBe('[⌛1][🟡][]\n—\n[Rin]: female ｜ 28\n[Arms]: none');
+    expect(statusUsable(t)).toBe(false);
+    const part = withoutSlots(copied.replace('weekday ｜ time ｜ place ｜ weather emoji', 'Wednesday ｜ 11:30 AM ｜ Harbour ｜ ☁️'));
+    expect(part.split('\n')[0]).toBe('[⌛1][🟡][ Wednesday ｜ 11:30 AM ｜ Harbour ｜ ☁️ ]');
+    expect(statusUsable(part)).toBe(true);
+    expect(withoutSlots(INFO)).toBe(INFO);
+    expect(statusUsable(INFO)).toBe(true);
+    expect(attachBlocks(rp(), [msg('assistant', { content: 'x', status: copied })]).size).toBe(1);
+    expect([...attachBlocks(rp(), [msg('assistant', { content: 'x', status: copied })]).values()][0]).not.toContain('era and date');
+  });
+  it('puts the item under its own name', () => {
+    expect(tidyStatus('[⌛9][🟢][ Hall ]\n[Best item or skill]: college mathematics\n[Effect] fast sums', 2, rp())).toBe('[⌛2][🟢][ Hall ]\n[College mathematics]:\n[Effect] fast sums');
+    expect(tidyStatus('[Best item or skill]: holy sword, a crownslayer', 2, rp())).toBe('[Holy sword]: a crownslayer');
+  });
 });

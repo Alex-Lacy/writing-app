@@ -64,6 +64,14 @@ describe('a roleplay reply', () => {
     expect(last().swipes[0]).toMatchObject({ content: 'Only story.', choices: ['I bow.', 'I run.'] });
     expect(last().swipes[0].status).toContain('[⌛1]');
   });
+  it('has a status written again when its first line was only copied', async () => {
+    answers = ['Story.\n\n```INFO\n[⌛1][🟡][ era and date ｜ weekday ｜ time ｜ place ｜ weather emoji ]\n[Stats]: HP 70/100\n```\n```CHOICES\n1. I bow.\n```', BLOCKS];
+    await send('');
+    await settle();
+    expect(calls).toHaveLength(2);
+    expect(last().swipes[0].status).toContain('[ Hall ]');
+    expect(last().swipes[0].choices).toEqual(['I bow.']);
+  });
   it('goes on mid-block after stopping at the length limit', async () => {
     finish = 'length';
     answers = ['The hall.\n\n```INFO\n[⌛1][🟢][ Hall ]\n[Stats]: HP'];

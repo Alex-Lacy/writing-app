@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { clampStat, endingsReady, statIn, statusSections, turnsIn, viewReply, withoutEnding, withTurn } from '../context/roleplay';
+import { clampStat, endingsReady, statIn, statusSections, turnsIn, viewReply, tidyStatus, withoutEnding } from '../context/roleplay';
 import { editStatus, fillBlocks, keepPlaying, playEnding } from '../features/roleplay';
 import { currentChat, isPhone, save, saved, send, useStore } from '../store/store';
 import { activeSwipe, type Message, type Roleplay, type RpStat } from '../types';
@@ -42,7 +42,7 @@ function Status({ m, rp, status, isLast, streaming }: { m: Message; rp: Roleplay
       if (t) return t;
     }
   });
-  const text = withoutEnding(withTurn(status, streaming ? turn || 1 : turn));
+  const text = withoutEnding(tidyStatus(status, streaming ? turn || 1 : turn, rp));
   const values = Object.fromEntries(rp.stats.map((s) => [s.id, statIn(status, s)]));
   const before = Object.fromEntries(rp.stats.map((s) => [s.id, (prev ? statIn(prev, s) : undefined) ?? s.start]));
   const shown = rp.stats.filter((s) => values[s.id] !== undefined);

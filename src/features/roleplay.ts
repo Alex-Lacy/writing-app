@@ -2,7 +2,7 @@
 // them, filling in the player's character, and setting up a whole game from a sentence. (What the
 // story model is told, and reading its blocks back, is in context/roleplay.ts.)
 import { incomplete, parseJson, runJob } from '../ai/jobs';
-import { blocksAsk, newRoleplay, playerSheet, splitReply, statValues, turnsIn, viewReply, withTurn } from '../context/roleplay';
+import { blocksAsk, newRoleplay, playerSheet, splitReply, statusUsable, statValues, tidyStatus, turnsIn, viewReply } from '../context/roleplay';
 import { repo } from '../db/db';
 import { currentChat, isPhone, newChat, replyHooks, send, stop, ui, updateChat, useStore, generate } from '../store/store';
 import { activeSwipe, type Chat, type Message, type Roleplay, type Swipe } from '../types';
@@ -43,7 +43,7 @@ export async function fillBlocks(messageId: string, want: 'missing' | 'status' |
   if (!chat || !rp?.on || !m || filling.has(messageId)) return;
   const si = m.activeSwipe;
   const view = viewReply(activeSwipe(m));
-  const status = want === 'status' || (want === 'missing' && rp.status && !view.status);
+  const status = want === 'status' || (want === 'missing' && rp.status && !statusUsable(view.status));
   const choices = rp.choices > 0 && (want === 'choices' || (want === 'missing' && !view.choices?.length));
   if ((!status && !choices) || !view.prose.trim()) return;
   filling.add(messageId);
@@ -77,9 +77,9 @@ export async function fillBlocks(messageId: string, want: 'missing' | 'status' |
         },
       ],
     });
-    const r = splitReply(res.text);
+    const r = splitReply(res.text, rp.layout);
     const patch: Partial<Swipe> = {
-      ...(status && r.status ? { status: withTurn(r.status, turnsIn(upTo)) } : {}),
+      ...(status && r.status ? { status: tidyStatus(r.status, turnsIn(upTo), rp) } : {}),
       ...(choices && r.choices ? { choices: r.choices } : {}),
     };
     if (!Object.keys(patch).length) {

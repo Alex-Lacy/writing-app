@@ -54,8 +54,35 @@ function nextStart(text: string): { at: number; body: number; kind: 'status' | '
   return found.sort((a, b) => a.at - b.at)[0];
 }
 
+// This turn's instructions, copied into the story: the paragraph that starts them, and lines of it that turn up alone.
+const LEAKED = /^[ \t]*\[Roleplay(?:, turn \d+\.|[ \t]*$)[^\n]*(?:\n(?![ \t]*$)[^\n]+)*/gm;
+const LEAKED_LINE = /^[ \t]*(?:Stats before this turn:|Only the user decides what this character|Write the story part first\.|Then finish the reply with|Replace every \{?slot|\(If what an ending asks for).*$/gm;
+
+const LABELS = ['Arms', 'Effect', 'Stats', 'Relations', 'Goals', 'Ending'];
+const labelOf = (line: string) => /^\s*\[([^\]\n⌛]{1,60})\]/.exec(line)?.[1].trim();
+
+/**
+ * Takes status lines that came without their block off the end of the story. Only a run that has
+ * one of the layout's own labels in it goes: a story can end on a "[System]: Quest accepted".
+ */
+function dropLooseStatus(prose: string, layout: string): string {
+  const known = new Set([...LABELS, ...layout.split('\n').map((l) => labelOf(l) ?? '')].filter((l) => l && !/[{}]/.test(l)).map((l) => l.toLowerCase()));
+  const isKnown = (l: string) => known.has(labelOf(l)?.toLowerCase() ?? '');
+  const lines = prose.split('\n');
+  let from = lines.length;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i].trim();
+    if (isKnown(l)) from = i;
+    else if (l && !labelOf(l) && !/^(?:[▸▹►]|[—–]+$)/.test(l)) break;
+  }
+  if (from === lines.length) return prose;
+  // The lines right above it (a name, an item, a divider) belong to it too.
+  while (from > 0 && (labelOf(lines[from - 1]) || /^\s*[—–]+\s*$/.test(lines[from - 1]))) from--;
+  return lines.slice(0, from).join('\n').trimEnd();
+}
+
 /** Takes the status block and the suggested actions out of a reply (finished, or still arriving). */
-export function splitReply(text: string): SplitReply {
+export function splitReply(text: string, layout = DEFAULT_LAYOUT): SplitReply {
   let rest = text;
   let prose = '';
   let status: string | undefined;
@@ -76,13 +103,19 @@ export function splitReply(text: string): SplitReply {
     } else if (next) end = skip = next.at + 1;
     const body = after.slice(0, end).trim();
     if (s.kind === 'status') {
-      if (body) status = [status, body.replace(/[{}]/g, '')].filter(Boolean).join('\n'); // smaller models keep the braces
+      // A second whole status (after a copied layout, say) replaces the first; loose parts add to it.
+      if (body) status = [/^\s*\[⌛/.test(body) ? undefined : status, body.replace(/[{}]/g, '')].filter(Boolean).join('\n'); // smaller models keep the braces
     } else choices = [...(choices ?? []), ...parseChoices(body)];
     rest = after.slice(skip);
   }
   prose = (prose + rest).replace(/\n{3,}/g, '\n\n').trim();
   // Models sometimes close the story with a fence of its own before the blocks.
   if (found && (prose.match(/^[ \t]*`{3,}/gm)?.length ?? 0) % 2) prose = prose.replace(/\n?^[ \t]*`{3,}[ \t]*$(?![\s\S]*^[ \t]*`{3,})/m, '').trim();
+  const own = dropLooseStatus(prose.replace(LEAKED, '').replace(LEAKED_LINE, ''), layout);
+  if (own !== prose) {
+    found = true;
+    prose = own.replace(/\n{3,}/g, '\n\n').trim();
+  }
   return found ? { found, prose, status, choices: choices?.length ? choices : undefined } : { found, prose: text };
 }
 
@@ -107,6 +140,38 @@ export function viewReply(sw: { content: string; status?: string; choices?: stri
   const r = splitReply(sw.content);
   return r.found ? { prose: r.prose, status: r.status ?? sw.status, choices: r.choices ?? sw.choices } : { prose: sw.content, status: sw.status, choices: sw.choices };
 }
+
+const norm = (s: string) => s.toLowerCase().replace(/[{}]/g, '').replace(/\s+/g, ' ').trim();
+/**
+ * A status without the layout's own words where the model copied a slot instead of filling it in
+ * ("era and date ｜ weekday"): left in, they are shown as if real and copied again next turn.
+ */
+export function withoutSlots(status: string, layout = DEFAULT_LAYOUT): string {
+  const slots = new Set([...layout.matchAll(/\{([^{}\n]+)\}/g)].map((m) => norm(m[1])));
+  const copied = (s: string) => slots.has(norm(s));
+  const fixed = layout.split('\n').map((l) => l.trim()).filter((l) => /^\(.*\)$/.test(l));
+  return status.split('\n').flatMap((line) => {
+    if (fixed.includes(line.trim())) return [];
+    if (/^\s*[▸▹►]/.test(line)) return line.replace(/^\s*[▸▹►]/, '').split(/[·〈〉]/).some(copied) ? [] : [line];
+    const m = /^(\s*\[⌛[^\]]*\](?:\[[^\]]*\])*\[)([^\]]*)(\].*)?$/.exec(line) ?? /^(\s*\[[^\]]+\]\s*:?\s*)(.*)()$/.exec(line);
+    if (!m) return [line];
+    const parts = m[2].split('｜');
+    const kept = parts.filter((p) => !copied(p));
+    const head = m[1].replace(/\[([^\][]*)\](?=\[)/g, (all, x: string) => (copied(x) ? '[🟡]' : all));
+    if (kept.length === parts.length) return [head + m[2] + (m[3] ?? '')];
+    return kept.length || m[1].includes('⌛') ? [`${head}${kept.join('｜')}${m[3] ?? ''}`] : [];
+  }).join('\n');
+}
+
+/** Whether a status says when and where the scene is (its first line came filled in). */
+export const statusUsable = (status: string | undefined) => !!status?.trim() && !/^\s*\[⌛[^\n]*\[\s*\]\s*$/m.test(status);
+
+/** "[Best item or skill]: college mathematics" becomes "[College mathematics]", as the label is meant to be the item's name. */
+const nameItem = (status: string) => status.replace(new RegExp(`^([ \\t]*)\\[${ITEM_LABEL}\\][ \\t]*:?[ \\t]*([^\\n:;,.(｜–—]{2,40}?)[ \\t]*(?:[:;,.(｜–—][ \\t]*([^\\n]*))?$`, 'im'),
+  (_, pad: string, name: string, rest?: string) => `${pad}[${name[0].toUpperCase()}${name.slice(1)}]:${rest ? ` ${rest}` : ''}`);
+
+/** A status as it's kept: the app's turn count, no copied slots, the item under its own name. */
+export const tidyStatus = (status: string, turn: number, rp: Roleplay) => nameItem(withoutSlots(withTurn(status, turn), rp.layout));
 
 /** The app keeps the turn count; the model's own is replaced. */
 export const withTurn = (status: string, turn: number) => status.replace(/⌛\s*\{?\d*\}?/, `⌛${turn}`);
@@ -235,6 +300,7 @@ function rulesText(rp: Roleplay): string {
   return `[Roleplay\n${out.join('\n\n')}]`;
 }
 
+const ITEM_LABEL = 'Best item or skill';
 const ITEM_SLOT = '{name of their best item or skill}';
 /** What the player's first piece of gear (or ability) is called: "Holy sword" from "Holy sword: a longsword with…". */
 function itemName(p: Player): string | undefined {
@@ -252,7 +318,7 @@ export function layoutFor(rp: Roleplay, turn: number): string {
   t = stats ? t.replace('{stats}', () => stats) : t.replace(/^\{stats\}\n(?:—\n)?/m, '').replace('{stats}', '');
   if (rp.player.name.trim()) t = t.replaceAll("{player's name}", rp.player.name.trim());
   // Labels are filled in here, because smaller models copy a slot that stands where a label should.
-  t = t.replaceAll(ITEM_SLOT, itemName(rp.player) ?? 'Best item or skill');
+  t = t.replaceAll(ITEM_SLOT, itemName(rp.player) ?? ITEM_LABEL);
   return t.trim();
 }
 
@@ -268,7 +334,7 @@ export function blocksAsk(rp: Roleplay, turn: number, o: { status?: boolean; cho
   }
   if (choices) parts.push(`\`\`\`CHOICES\n${Array.from({ length: rp.choices }, (_, i) => `${i + 1}. {something the player's character could do or say next}`).join('\n')}\n\`\`\``);
   return `${parts.join('\n')}
-Replace every {slot}, braces included, with what is true at the end of the scene, and keep the other labels, symbols and line order.${status ? ' For example, "[Arms]: {what\'s in hand, or none}" becomes "[Arms]: iron dagger". The coloured dot is 🟢 when things are calm, 🟡 when tense, 🔴 in danger. Carry over whatever hasn\'t changed, and move time forward by as much as the scene took.' : ''}${choices ? ' Write each choice in the first person and present tense, in one short sentence, ready to send as the player\'s move (like "I bow and ask her name."); make them clearly different from each other (for example one bold, one careful, one unexpected).' : ''}`;
+Replace every {slot}, braces included, with what is true at the end of the scene, and keep the other labels, symbols and line order.${status ? ' For example, "[Arms]: {what\'s in hand, or none}" becomes "[Arms]: iron dagger", and a first line reads like "[⌛3][🟡][ 3 Frostmere 1247 ｜ Monday ｜ 11:14 AM ｜ Old harbour ｜ 🌧️ ]" with this story\'s own date, time and place (make them up if the story hasn\'t said). The coloured dot is 🟢 when things are calm, 🟡 when tense, 🔴 in danger. Carry over whatever hasn\'t changed, and move time forward by as much as the scene took.' : ''}${choices ? ' Write each choice in the first person and present tense, in one short sentence, ready to send as the player\'s move (like "I bow and ask her name."); make them clearly different from each other (for example one bold, one careful, one unexpected).' : ''}`;
 }
 
 /** Context blocks: the rules, character, stats and endings at the top; this turn's instructions at the very end. */
@@ -302,7 +368,7 @@ export function attachBlocks(rp: Roleplay | undefined, msgs: Message[], continui
     const { status, choices, content } = activeSwipe(m);
     if (!content.trim()) continue;
     const t = [
-      rp.status && status && `\`\`\`INFO\n${status}\n\`\`\``,
+      rp.status && status && `\`\`\`INFO\n${withoutSlots(status, rp.layout)}\n\`\`\``,
       rp.choices > 0 && choices?.length && `\`\`\`CHOICES\n${choices.map((c, i) => `${i + 1}. ${c}`).join('\n')}\n\`\`\``,
     ].filter(Boolean).join('\n\n');
     if (t) out.set(m.id, `\n\n${t}`);
