@@ -192,7 +192,8 @@ function Styles() {
           )}
         </div>
       ))}
-      <button className="small ghost" onClick={() => { close(); if (chat) ui.openHelper('helper-style'); }} hidden={!chat}>Ask the Style editor</button>
+      <button className="small ghost" disabled={!chat} onClick={() => { close(); ui.openHelper('helper-style'); }}>Ask the Style editor</button>
+      {!chat && <span className="muted small"> Open a story first: it works beside one.</span>}
     </>
   );
   function close() { ui.openLibrary(false); }

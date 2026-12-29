@@ -15,7 +15,7 @@ export interface StoryState {
   outline: boolean;
 }
 
-/** The ones that fit the story now, most useful first (a phone shows the first three). */
+/** The ones that fit the story now, most useful first (a phone shows them in one row to swipe). */
 export function startersFor(s: StoryState): Starter[] {
   const notes = s.background || s.codexEntries > 0;
   const plan: Starter = s.outline

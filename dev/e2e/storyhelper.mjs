@@ -1,4 +1,4 @@
-// The Story helper: requests to tap fill the box without sending and fit the story, a phone shows three,
+// The Story helper: requests to tap fill the box without sending and fit the story, a phone has them in one row,
 // an earlier chat with one of the Helpers it replaced stays readable, and the Style editor opens from the Library.
 import { chromium, devices } from 'playwright-core';
 const b = await chromium.launch({ executablePath: process.env.CHROME, args: ['--no-sandbox'] });
@@ -13,6 +13,9 @@ for (const [name, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
   await p.goto('http://127.0.0.1:5173');
   await p.waitForSelector('.modal');
   await p.locator('.modal-head .icon').first().click();
+  await p.evaluate(async () => (await import('/src/store/store.ts')).ui.openLibrary(true, 'styles'));
+  ok(`${name}: no Style editor without a story`, await p.getByRole('button', { name: 'Ask the Style editor' }).isDisabled());
+  await p.evaluate(async () => (await import('/src/store/store.ts')).ui.openLibrary(false));
   // A story with two messages and an earlier Plot ideas chat, straight into the store.
   await p.evaluate(async () => {
     const st = await import('/src/store/store.ts');
@@ -30,15 +33,28 @@ for (const [name, opts] of [['desktop', { viewport: { width: 1440, height: 900 }
   const chips = p.locator('.helper-starters button:visible');
   await chips.first().waitFor();
   const labels = await chips.allInnerTexts();
-  ok(`${name}: requests shown`, name === 'phone' ? labels.length === 3 : labels.length === 5, labels.join(' | '));
+  ok(`${name}: requests shown`, labels.length === 5, labels.join(' | '));
   ok(`${name}: no tidying an empty Codex`, !labels.includes('Tidy my Codex'));
   await chips.first().click();
   ok(`${name}: a tap fills the box`, (await box.inputValue()).startsWith('What could happen next?'));
   ok(`${name}: and doesn't send`, (await p.locator('.helper-msg').count()) === 0);
-  await box.fill('Mara is shy.');
-  await chips.nth(1).click();
-  ok(`${name}: typed words stay`, (await box.inputValue()) === 'Mara is shy.\nFix how it writes: ', JSON.stringify(await box.inputValue()));
-  if (name === 'phone') ok('phone: requests are finger-sized', (await chips.first().boundingBox()).height >= 44);
+  if (name === 'phone') {
+    ok('phone: requests step aside once the box has words', (await chips.count()) === 0);
+    await box.fill('');
+    const [first, last] = [await chips.first().boundingBox(), await chips.last().boundingBox()];
+    ok('phone: requests are finger-sized, in one row', first.height >= 44 && first.y === last.y);
+    await chips.last().click();
+    ok('phone: the last one is reachable', (await box.inputValue()).startsWith('Help me plan'));
+    await p.setViewportSize({ width: 195, height: 422 });
+    await box.fill('');
+    ok('phone at 200%: still one row, nothing wider than the screen', (await chips.first().boundingBox()).height < 50 && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (shots) await p.screenshot({ path: `${shots}/phone-200.png` });
+    await p.setViewportSize(opts.viewport);
+  } else {
+    await box.fill('Mara is shy.');
+    await chips.nth(1).click();
+    ok(`${name}: typed words stay`, (await box.inputValue()) === 'Mara is shy.\nFix how it writes: ', JSON.stringify(await box.inputValue()));
+  }
   if (shots) await p.screenshot({ path: `${shots}/${name}.png` });
   await box.fill('');
   const picker = p.locator('.helper-top .row select');

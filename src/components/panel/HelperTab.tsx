@@ -205,7 +205,7 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
         {scroll.away && <button className="jump-latest" onClick={scroll.jump}>{live !== undefined ? '↓ Follow the reply' : '↓ Latest'}</button>}
         <div className="helper-grip" onPointerDown={grip} onDoubleClick={autoSize} title="Drag to resize the message box. Double-click to size it automatically." />
         {starters.length > 0 && live === undefined && (
-          <div className="helper-starters" role="group" aria-label="Things to ask">
+          <div className={`helper-starters${text.trim() ? ' typing' : ''}`} role="group" aria-label="Things to ask">
             {starters.map((x) => <button key={x.label} className="small" onClick={() => fill(x)} title="Puts this in the box, to change or send">{x.label}</button>)}
           </div>
         )}

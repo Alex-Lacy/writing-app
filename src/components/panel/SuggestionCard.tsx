@@ -68,7 +68,7 @@ export function SuggestionCard({ x, hideSource }: { x: Suggestion; hideSource?: 
         {!hideSource && <span className="chip">{SOURCE[x.source]}</span>}
       </div>
       {x.reason && <p className="muted small">{x.reason}</p>}
-      {keys && keys.length > 0 && <p className="muted small">Triggers: {keys.join(', ')}</p>}
+      {keys && keys.length > 0 && <p className="muted small">Triggers: {keys.join(', ')}{t.kind === 'codex-edit' && t.was?.some((k) => !keys.includes(k)) ? ` (was: ${t.was.join(', ') || 'none'})` : ''}</p>}
       {diff ? (
         <div className="sg-diff">{diff.map((p, i) => (p.kind === 'same' ? <span key={i}>{p.text}</span> : p.kind === 'del' ? <del key={i}>{p.text}</del> : <ins key={i}>{p.text}</ins>))}</div>
       ) : x.before && t.kind !== 'summary' && <div className="sg-before">{x.before}</div>}

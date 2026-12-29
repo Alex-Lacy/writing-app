@@ -427,7 +427,12 @@ details.section > summary { cursor: pointer; padding: 4px 0; }
 .helper-grip:hover::before { background: var(--muted); }
 .helper-starters { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
 .helper-starters button { border-radius: 999px; }
-@media (max-width: 860px) { .helper-starters button:nth-child(n + 4) { display: none; } .helper-starters button { min-height: 44px; padding: 2px 12px; } }
+/* A phone: one row to swipe, out of the way once the box has words. */
+@media (max-width: 860px) {
+  .helper-starters { flex-wrap: nowrap; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .helper-starters button { flex: none; white-space: nowrap; min-height: 44px; padding: 2px 12px; }
+  .helper-starters.typing { display: none; }
+}
 .helper-scrim { padding-top: 3dvh; background: rgba(0,0,0,.35); }
 .helper-window { width: min(1100px, 96vw); height: 92dvh; max-height: 92dvh; }
 .helper-window .helper { min-height: 0; }

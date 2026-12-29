@@ -58,3 +58,19 @@ describe('Style modules and the Helper', () => {
     expect(setupParts(chat, { stylesOff: true }).find((p) => p.id === 'stylesOff')!.items![0].text).toContain('LAST RULE');
   });
 });
+
+describe('Suggested trigger words', () => {
+  const chat = { id: 'c', num: 1, title: 'T', systemPrompt: '', codexId: 'b', writing: { ...DEFAULT_WRITING } } as never;
+  const keysOf = (props: unknown[]) => toSuggestions(chat, props as never, 'helper').map((c) => (c.target as unknown as { entry: { keys: string[] } }).entry.keys);
+  it('never include pronouns, and fall back to the name', () => {
+    expect(keysOf([{ type: 'codex-add', name: 'Priya Nair', keys: ['priya', 'Her', 'she', 'nair', 'Nair'], text: 'x' }])).toEqual([['priya', 'nair']]);
+    expect(keysOf([{ type: 'codex-add', name: 'Tomas', keys: ['him'], text: 'x' }])).toEqual([['Tomas']]);
+    expect(keysOf([{ type: 'codex-add', name: 'It', keys: ['it', 'the thing'], text: 'x' }])).toEqual([['it', 'the thing']]);
+  });
+  it('can be fixed on their own, with the text unchanged', () => {
+    useStore.setState({ codex: [{ id: 'b', name: 'T', chatId: 'c', createdAt: 0, updatedAt: 0, entries: [{ id: 'e', name: 'Priya', keys: ['her', 'priya'], text: 'A diver.', enabled: true }] }] });
+    expect(keysOf([{ type: 'codex-edit', entry: 'Priya', keys: ['priya'], text: 'A diver.' }])).toEqual([['priya']]);
+    expect(keysOf([{ type: 'codex-edit', entry: 'Priya', keys: ['Priya', 'her'], text: 'A diver.' }])).toEqual([['Priya']]);
+    useStore.setState({ codex: [] });
+  });
+});

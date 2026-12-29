@@ -2,6 +2,7 @@
 // lorebook export) in parts and proposes Codex entries. Mentions across parts merge into one entry,
 // and anything already in the story's Codex comes back as an addition to that entry.
 import { jobsCost, runJob, parseJson, type JobProgress } from '../ai/jobs';
+import { cleanKeys } from '../context/codex';
 import { estimateTokens } from '../context/tokens';
 import { newEntry, ownBook, upsertEntry } from '../store/codexStore';
 import { create } from 'zustand';
@@ -102,7 +103,7 @@ export function foldFound(found: Found[], items: { name?: string; category?: str
     const name = typeof it.name === 'string' ? it.name.trim() : '';
     const text = typeof it.text === 'string' ? it.text.trim() : '';
     if (!name || !text) continue;
-    const keys = Array.isArray(it.keys) ? it.keys.filter((k): k is string => typeof k === 'string' && !!k.trim()).map((k) => k.trim()) : [];
+    const keys = cleanKeys(it.keys, name);
     const i = out.findIndex((f) => sameName(f.entry.name, name));
     if (i >= 0) {
       const f = out[i];

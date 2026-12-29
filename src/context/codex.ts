@@ -43,6 +43,22 @@ function patternFor(key: string): RegExp | undefined {
 }
 
 /** The first key of an entry that appears in the text, or undefined. */
+/** Words that come up in any story: as a trigger, one would send its entry nearly every time. */
+const NEVER_KEYS = new Set('i me my mine myself we us our ours ourselves you your yours yourself he him his himself she her hers herself it its itself they them their theirs themselves themself this that these those who whom whose the a an and'.split(' '));
+
+/** Suggested trigger words, tidied: no blanks, repeats, pronouns or other everywhere-words (unless that's the entry's name). */
+export function cleanKeys(keys: unknown, name = ''): string[] {
+  const own = name.trim().toLowerCase();
+  const seen = new Set<string>();
+  return (Array.isArray(keys) ? keys : []).flatMap((k) => {
+    const key = typeof k === 'string' ? k.trim() : '';
+    const low = key.toLowerCase();
+    if (!key || seen.has(low) || (NEVER_KEYS.has(low) && low !== own)) return [];
+    seen.add(low);
+    return [key];
+  });
+}
+
 export function matchKey(entry: CodexEntry, text: string): string | undefined {
   for (const raw of entry.keys) {
     const key = raw.trim();
