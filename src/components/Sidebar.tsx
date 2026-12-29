@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { newGame } from '../features/roleplay';
 import { deleteChat, duplicateChat, newChat, selectChat, ui, updateChat, useStore } from '../store/store';
 
@@ -6,13 +6,25 @@ export function Sidebar() {
   const chats = useStore((s) => s.chats);
   const currentId = useStore((s) => s.currentChatId);
   const open = useStore((s) => s.sidebarOpen);
+  const list = useRef<HTMLElement>(null);
+  // Opened over the story: the keyboard goes into the list, and back to ☰ when it closes.
+  useEffect(() => {
+    if (!open) return;
+    const el = list.current;
+    const frame = requestAnimationFrame(() => el?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }));
+    return () => {
+      cancelAnimationFrame(frame);
+      const at = document.activeElement;
+      if (!at || at === document.body || el?.contains(at)) document.querySelector<HTMLElement>('.topbar .menu')?.focus({ preventScroll: true });
+    };
+  }, [open]);
   const [q, setQ] = useState('');
   const shown = q ? chats.filter((c) => c.title.toLowerCase().includes(q.toLowerCase()) || `#${c.num}` === q.trim()) : chats;
 
   return (
     <>
       {open && <div className="scrim" onClick={() => ui.toggleSidebar(false)} />}
-      <aside className={`sidebar${open ? ' open' : ''}`}>
+      <aside ref={list} className={`sidebar${open ? ' open' : ''}`}>
         <div className="sidebar-top">
           <button className="primary wide" title="Starts a new story and opens the New story Helper. Or just start typing if you don't want help." onClick={async () => { await newChat(); ui.openHelper('helper-new-story'); }}>+ New story</button>
           <button className="ghost wide small" title="Play a character in a world the AI runs, with stats, endings and suggested actions" onClick={() => void newGame()}>🎲 New roleplay</button>

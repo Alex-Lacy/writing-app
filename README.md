@@ -28,7 +28,8 @@ testing without spending credits.
 - Featherless billing: flat plan (32K context) or pay per token, with a context size you choose, model prices, the cost
   of each reply, a running total and an estimate on jobs that read a whole story; **Test connection** reads which one
   the account is on
-- Token meter and a Context view showing exactly what is sent, coloured by source
+- Token meter, a warning when the context is nearly full, and a Context view showing exactly what is sent, coloured by source
+- The story list folds away when the window is too narrow for it beside the Story panel; ☰ opens it over the story
 
 **Story panel (▤)**
 - **Setup**: Background (always sent), Steering (sent near the end, pulls hardest), Style modules, Story tags,

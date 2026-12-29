@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { ChatView } from './components/ChatView';
 import { ContextModal } from './components/ContextModal';
 import { HelperWindow } from './components/HelperWindow';
@@ -20,8 +20,11 @@ import './features/filter/filter';
 import { TopBar } from './components/TopBar';
 import { restoreExtract } from './features/extract';
 import { restorePrep } from './features/importStory';
-import { init, letGo, ui, useStore } from './store/store';
+import { init, letGo, room, ui, useStore } from './store/store';
+import { PHONE } from './lib/room';
 import { claimTab, takeOver, useTab } from './lib/oneTab';
+
+const onResize = (f: () => void) => { addEventListener('resize', f); return () => removeEventListener('resize', f); };
 
 export default function App() {
   const ready = useStore((s) => s.ready);
@@ -73,10 +76,19 @@ export default function App() {
 
   const focus = useStore((s) => s.focus);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && useStore.getState().focus) ui.setFocus(false); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (useStore.getState().focus) ui.setFocus(false);
+      else if (useStore.getState().sidebarOpen) useStore.setState({ sidebarOpen: false });
+    };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, []);
+  const width = useSyncExternalStore(onResize, () => window.innerWidth);
+  const folded = useStore((s) => room(s, width).folded);
+  const slim = useStore((s) => room(s, width).slim);
+  // A list opened over the story doesn't stay open once it has its own column again, or none.
+  useEffect(() => { if (!folded && width > PHONE) useStore.setState({ sidebarOpen: false }); }, [folded, width]);
   if (tab === 'elsewhere' || tab === 'taking')
     return (
       <div className="fatal" role="alert">
@@ -98,7 +110,7 @@ export default function App() {
     );
   if (!ready) return <div className="loading">Loading…</div>;
   return (
-    <div className={`app${focus ? ' focus' : ''}${settings.sidebarHidden ? ' no-sidebar' : ''}`}>
+    <div className={`app${focus ? ' focus' : ''}${settings.sidebarHidden ? ' no-sidebar' : ''}${folded ? ' folded-list' : ''}${slim ? ' slim' : ''}`}>
       <Sidebar />
       <main className="main">
         <TopBar />

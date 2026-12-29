@@ -114,6 +114,7 @@ const phone = async () => {
   const seen = await p.locator('.panel-tab-row .badge').evaluateAll((all) => all.some((e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === e; }));
   ok('roleplay: the suggestions count is on screen', seen);
   await p.locator('.tab-count').tap();
+  await p.waitForTimeout(150);
   ok('tapping it opens Suggestions', (await p.locator('.panel-tabs .active').innerText()).startsWith('Suggestions') && !(await p.locator('.tab-count').count()));
   await p.locator('.panel-head button[title=Close]').tap();
   await rp(false);
