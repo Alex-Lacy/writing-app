@@ -34,8 +34,8 @@ testing without spending credits.
 - **Setup**: Background (always sent), Steering (sent near the end, pulls hardest), Style modules, Story tags,
   Global notes switch, Auto-summary, generation settings
 - **Codex**: entries sent only when their names come up; each story has its own book, shared books live in the Library;
-  entries can be sorted into folders (and sub-folders), and the Codex editor Helper can suggest moving them between folders
-- **Helper**: built-in assistants (New story, Research, Story setup, Plot ideas, Codex editor, Canon update, Style editor) and your own; research ones read Wikipedia, Fandom and any other MediaWiki wiki you name; they propose
+  entries can be sorted into folders (and sub-folders), and the Story helper can suggest moving them between folders
+- **Helper**: built-in assistants (Story helper, New story, Research, Canon update; the Style editor opens from the Library) and your own; research ones read Wikipedia, Fandom and any other MediaWiki wiki you name; they propose
   changes as cards you accept
 - **Cliché Filter**: highlights stock AI phrases (100 rules, free), or rewrites the sentences they're in
   (Suggest / Auto); your own rules and word lists

@@ -23,7 +23,7 @@ await p.waitForTimeout(800);
 await p.evaluate(async () => {
   const st = await import('/src/store/store.ts');
   for (const m of st.useStore.getState().models) await st.upsertModel({ ...m, thinking: 'optional' });
-  st.ui.openHelper('helper-codex');
+  st.ui.openHelper('helper-canon');
 });
 const reqs = [];
 await p.waitForTimeout(500); console.log('model thinking:', await p.evaluate(async () => (await import('/src/store/store.ts')).useStore.getState().models.map((m) => m.thinking)));

@@ -55,9 +55,9 @@ await p.waitForTimeout(1500);
 await p.locator('.panel-tabs button:has-text("Suggestions")').click();
 await p.locator('button:has-text("Update notes now")').click().catch((e) => errs.push('no update btn'));
 await p.waitForTimeout(1500);
-// Style editor helper
+// Style editor Helper: opened from the Library, so ask the store for it
 await p.locator('.panel-tabs button:has-text("Helper")').click();
-await p.locator('.helper select').selectOption({ label: 'Style editor' }).catch(async () => { const o = await p.locator('.helper select option').allInnerTexts(); errs.push('opts ' + o); });
+await p.evaluate(async () => (await import('/src/store/store.ts')).ui.openHelper('helper-style'));
 await p.locator('.helper-input textarea').fill('Make me a style module for hardboiled noir narration: short sentences, concrete detail, no purple prose. Also suggest tags for this story.');
 await p.keyboard.press('Enter');
 await p.waitForTimeout(2500);

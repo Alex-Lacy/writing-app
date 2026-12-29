@@ -4,6 +4,7 @@ import { notesFit, UPDATES_PARTS } from './helperContext';
 import { afterReply, parseJson, runJob } from '../ai/jobs';
 import { countWords, LENGTH_ORDER, type LengthBucket } from '../context/length';
 import { repo } from '../db/db';
+import { cleanKeys } from '../context/codex';
 import { normFolder } from '../context/folders';
 import { newEntry } from '../store/codexStore';
 import { codexBooksFor, DEFAULT_UPDATES_EVERY, replyHooks, updateChat, useStore } from '../store/store';
@@ -121,26 +122,30 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
   const pendingNames = new Set(s.suggestions.filter((x) => x.chatId === chat.id && x.status === 'pending' && x.target.kind === 'codex-add').map((x) => (x.target as { entry: { name: string } }).entry.name.toLowerCase()));
   const out: NewSuggestion[] = [];
   const list = Array.isArray(props) ? props : [];
+  // Accepting a new module switches it on too, so a style-on beside it is already covered.
+  const adding = new Set(list.flatMap((p) => (p?.type === 'style-add' && typeof p.name === 'string' ? [p.name.trim().toLowerCase()] : [])));
   // Read once and first: endings in the same reply may name new stats, whichever comes first.
   const statsProp = list.find((p) => p?.type === 'stats') as { stats: unknown } | undefined;
   const newStats: RpStat[] | undefined = statsProp && readStats(statsProp.stats, chat.roleplay?.stats);
   if (list.length > limit) skip(`${list.length - limit} more suggestion${list.length - limit === 1 ? '' : 's'} past the first ${limit} (ask again for the rest)`);
   for (const p of list.slice(0, limit)) {
     if (!p || typeof p !== 'object') continue;
-    const keys = Array.isArray((p as { keys?: unknown }).keys) ? ((p as { keys: unknown[] }).keys.filter((k) => typeof k === 'string') as string[]) : undefined;
+    const keys = cleanKeys((p as { keys?: unknown }).keys, 'name' in p ? String(p.name) : 'entry' in p ? String(p.entry) : '');
     if (p.type === 'codex-add' && p.name && p.text) {
       const hit = find(p.name);
       if (hit) {
-        if (hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys?.length ? keys : hit.e.keys }, was: hit.e.keys }, before: hit.e.text, after: p.text, reason: p.reason });
+        if (hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys.length ? keys : hit.e.keys }, was: hit.e.keys }, before: hit.e.text, after: p.text, reason: p.reason });
       } else if (!pendingNames.has(p.name.toLowerCase())) {
         pendingNames.add(p.name.toLowerCase());
         const folder = typeof p.folder === 'string' ? p.folder : undefined;
-        out.push({ source, target: { kind: 'codex-add', bookId: OWN_BOOK, entry: newEntry({ name: p.name.trim(), keys: keys?.length ? keys : [p.name.trim()], text: p.text, folder }) }, before: '', after: p.text, reason: p.reason });
+        out.push({ source, target: { kind: 'codex-add', bookId: OWN_BOOK, entry: newEntry({ name: p.name.trim(), keys: keys.length ? keys : [p.name.trim()], text: p.text, folder }) }, before: '', after: p.text, reason: p.reason });
       }
     } else if (p.type === 'codex-edit' && p.entry && p.text) {
       const hit = find(p.entry);
+      // A Helper may be asked to fix only the trigger words, leaving the text as it is.
+      const newKeys = source === 'helper' && keys.length > 0 && hit && [...keys].map((k) => k.toLowerCase()).sort().join('\n') !== [...hit.e.keys].map((k) => k.trim().toLowerCase()).sort().join('\n');
       if (!hit) skip(`an edit to "${p.entry}", which isn't in the Codex`);
-      else if (hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys?.length ? keys : hit.e.keys }, was: hit.e.keys }, before: hit.e.text, after: p.text, reason: p.reason });
+      else if (newKeys || hit.e.text.trim() !== p.text.trim()) out.push({ source, target: { kind: 'codex-edit', bookId: hit.b.id, entryId: hit.e.id, entry: { ...hit.e, keys: keys.length ? keys : hit.e.keys }, was: hit.e.keys }, before: hit.e.text, after: p.text, reason: p.reason });
     } else if (p.type === 'codex-remove' && p.entry) {
       const hit = find(p.entry);
       if (!hit) skip(`removing "${p.entry}", which isn't in the Codex`);
@@ -189,7 +194,7 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
     } else if ((p.type === 'style-edit' || p.type === 'style-on' || p.type === 'style-off') && p.style) {
       const mod = (s.settings.styles ?? []).find((m) => m.name.trim().toLowerCase() === p.style.trim().toLowerCase());
       if (!mod) {
-        skip(`a change to the Style module "${p.style}", which isn't in the Library`);
+        if (p.type !== 'style-on' || !adding.has(p.style.trim().toLowerCase())) skip(`a change to the Style module "${p.style}", which isn't in the Library`);
         continue;
       }
       if (p.type === 'style-edit' && p.text && p.text.trim() !== mod.text.trim()) out.push({ source, target: { kind: 'style-edit', styleId: mod.id, name: mod.name }, before: mod.text, after: p.text, reason: p.reason });

@@ -36,7 +36,7 @@ export interface SetupPart {
   id: 'system' | 'roleplay' | 'background' | 'canon' | 'steering' | 'outline' | 'tags' | 'styles' | 'stylesOff' | 'codex' | 'summary';
   label: string;
   text: string;
-  /** Codex entries one by one, so a budget can keep the relevant ones. */
+  /** Codex entries (or Library modules) one by one, so a budget can keep the relevant ones. */
   items?: { text: string; name: string; keys: string[]; always?: boolean }[];
 }
 
@@ -55,7 +55,7 @@ export function setupParts(chat: Chat, opts: { codex?: 'full' | 'names' | 'none'
   const on = styles.filter((m) => chat.styleIds?.includes(m.id));
   if (on.length) add('styles', 'Style modules switched on', on.map((m) => `### ${m.name}\n${m.text}`).join('\n\n'));
   const off = styles.filter((m) => !chat.styleIds?.includes(m.id));
-  if (off.length && (opts.stylesOff ?? opts.codex === 'full')) add('stylesOff', 'Other Style modules in the Library (off for this story)', off.map((m) => `- ${m.name}: ${m.text.slice(0, 120).replace(/\s+/g, ' ')}…`).join('\n'));
+  if (off.length && (opts.stylesOff ?? opts.codex === 'full')) add('stylesOff', 'Other Style modules in the Library (off for this story)', off.map((m) => `### ${m.name}\n${m.text}`).join('\n\n'), off.map((m) => ({ name: m.name, keys: [], text: `### ${m.name}\n${m.text}` })));
   const mode = opts.codex ?? 'full';
   if (mode !== 'none') {
     const books = codexBooksFor(chat, useStore.getState());

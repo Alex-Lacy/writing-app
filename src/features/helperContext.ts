@@ -22,15 +22,11 @@ const BASE: Profile['parts'] = {
 
 /** Per Helper: what it can least do without. */
 export const PROFILES: Record<string, Profile> = {
-  // Story setup: the setup fields themselves, then the Codex and enough story to judge them.
-  'helper-setup': { parts: { ...BASE, system: [75, ALL] }, keepTurns: 6 },
-  // Codex editor: the Codex comes first (entries named in the chat stay whole longest), then the
-  // Background it must agree with; story text gives way first.
-  'helper-codex': { parts: { ...BASE, codex: [95, ALL], background: [85, ALL], steering: [40, 400], outline: [30, 500], styles: [15, 0], system: [20, 0], summary: [50, 1000], story: [60, 1500] }, keepTurns: 6 },
+  // Story helper: does a bit of everything, so the outline, setup and Codex come before story text,
+  // and the Library's other modules keep enough room to be read. See also codexFirst.
+  'helper-story': { parts: { ...BASE, system: [75, ALL], outline: [85, ALL], codex: [78, 4000], summary: [70, 1500], story: [65, 3000], stylesOff: [35, 800] }, keepTurns: 6 },
   // Canon update: the Codex and the canon note are the job; the story only for what's recent.
   'helper-canon': { parts: { ...BASE, codex: [95, ALL], canon: [96, ALL], background: [90, ALL], summary: [92, ALL], story: [40, 1500], styles: [10, 0], outline: [40, 600] }, keepTurns: 4 },
-  // Plot ideas: the outline, Background and the story so far; the Codex by relevance.
-  'helper-plot': { parts: { ...BASE, outline: [95, ALL], summary: [88, ALL], codex: [60, 2000], story: [65, 3000], steering: [50, 800], styles: [20, 0] }, keepTurns: 6 },
   // Style editor: the Style modules and real story prose to judge the voice by.
   'helper-style': { parts: { ...BASE, styles: [95, ALL], stylesOff: [60, 1000], story: [85, 3000], steering: [70, ALL], background: [40, 800], codex: [15, 0], outline: [20, 0], summary: [20, 0] }, keepTurns: 6 },
   // Roleplay: the game itself, then the world it plays in.
@@ -41,7 +37,10 @@ export const PROFILES: Record<string, Profile> = {
   // Research: lookup results arrive as chat turns, so fewer kept whole; setup for orientation.
   'helper-research': { parts: { ...BASE, background: [70, ALL], codex: [55, 1500], story: [30, 800], outline: [30, 500], summary: [35, 800] }, keepTurns: 4 },
 };
-const profileFor = (helperId: string) => PROFILES[helperId] ?? PROFILES['helper-setup'];
+const profileFor = (helperId: string) => PROFILES[helperId] ?? PROFILES['helper-story'];
+
+/** Work on the Codex itself needs every entry it can get, ahead of the story text. */
+const codexFirst = (latest: string) => /\b(codex|lorebook|entry|entries|triggers?|trigger words|folders?)\b/i.test(latest);
 
 /** Codex entries named in the newest chat turns score highest, then ones in the recent story. */
 export function codexScore(item: { name: string; keys: string[] }, latest: string, chat: string, story: string): number {
@@ -69,9 +68,10 @@ export interface HelperRequest {
 export const useHelperContext = create<{ last?: BudgetResult & { chatId: string; helperId: string } }>(() => ({}));
 
 export function helperSections(r: HelperRequest): Section[] {
-  const prof = profileFor(r.helper.id).parts;
+  const profile = profileFor(r.helper.id);
   const turns = r.convo.filter((m) => m.role !== 'tool').map((m) => m.content);
   const latest = turns.at(-1) ?? '';
+  const prof = profile === PROFILES['helper-story'] && codexFirst(latest) ? { ...profile.parts, codex: [95, ALL] as [number, number] } : profile.parts;
   const chatText = turns.slice(-6).join('\n');
   // Newest story first until the offer is used, then put back in order.
   const recent: Message[] = [];
