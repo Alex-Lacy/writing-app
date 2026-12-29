@@ -90,7 +90,7 @@ fieldset.dim { opacity: .5; }
 .meter { background: none; border-color: transparent; padding: 4px 6px; flex-shrink: 0; white-space: nowrap; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
 .meter-bar { width: 70px; height: 6px; background: var(--bg3); border-radius: 3px; overflow: hidden; }
 .meter-bar > span { display: block; height: 100%; background: var(--accent); }
-.meter.warn { color: var(--danger); font-weight: 600; }
+.meter.warn { color: var(--warn-text, var(--danger)); font-weight: 600; }
 .meter.warn .meter-bar > span { background: var(--danger); }
 .panel { width: 380px; flex-shrink: 0; border-left: 1px solid var(--line); background: var(--bg2); display: flex; flex-direction: column; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 8px; border-bottom: 1px solid var(--line); }
@@ -579,6 +579,7 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
 
 /* Light and sepia: the source colours, darkened until they read as text (4.5 contrast or better on every background). */
 [data-theme='light'], [data-theme='sepia'] {
+  --warn-text: #a3211a;
   --c-system: #5c606c; --c-background: #7a5b2c; --c-steering: #893eac; --c-length: #ab3832; --c-outline: #31685e; --c-codex: #356953; --c-global: #616336;
   --c-style: #9f3d6b; --c-tags: #7c5a1e; --c-summary: #326589; --c-canon: #90501f; --c-user: #32629a; --c-assistant: #476744; --c-other: #606060; --c-roleplay: #5c4fc3;
 }
@@ -621,7 +622,10 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
    only as a warning; it's also in the Story panel (View context). */
 @media (max-width: 300px) {
   .topbar .meter:not(.warn) { display: none; }
+  .topbar .meter { min-width: 24px; padding: 4px 2px; justify-content: center; }
+  .meter-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .topbar { gap: 0; padding: 4px; }
+  .topbar button.icon { min-width: 34px; }
   .story-head { padding: 2px 4px; }
   .story-title, .model-name { font-size: 13px; }
   .panel-title { display: none; }
@@ -643,7 +647,7 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent, inhe
    when asked for (☰), as on a phone. */
 @media (min-width: 861px) {
   .app.folded-list .sidebar { display: flex; position: fixed; z-index: 40; inset: 0 auto 0 0; transform: translateX(-100%); visibility: hidden; transition: transform .2s, visibility .2s; }
-  .app.folded-list .sidebar.open { transform: none; visibility: visible; }
+  .app.folded-list .sidebar.open { transform: none; visibility: visible; transition: transform .2s; }
   .app.folded-list .scrim { display: block; position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 39; }
 }
 

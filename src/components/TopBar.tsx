@@ -76,7 +76,8 @@ export function TopBar() {
           onClick={() => ui.openContext(true)}
         >
           <span className="meter-bar"><span style={{ width: `${pct}%` }} /></span>
-          <span>{dropped ? '⚠ Full' : warn ? `⚠ ${Math.round(share * 100)}% full` : `${(used / 1000).toFixed(1)}k/${Math.round(limit / 1000)}k`}</span>
+          {warn && <span>⚠</span>}
+          <span className="meter-words">{dropped ? 'Full' : warn ? `${Math.round(share * 100)}% full` : `${(used / 1000).toFixed(1)}k/${Math.round(limit / 1000)}k`}</span>
         </button>
       )}
       {(jobs.length > 0 || helperLive || helperDone) && (
