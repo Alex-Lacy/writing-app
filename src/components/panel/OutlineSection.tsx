@@ -50,7 +50,7 @@ export function OutlineSection({ chat }: { chat: Chat }) {
             {[0, 1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </label>
-        <button className="small ghost" onClick={() => ui.openHelper('helper-plot')}>Plan or revise with the Plot ideas Helper</button>
+        <button className="small ghost" onClick={() => ui.openHelper('helper-story')}>Plan or revise with the Story helper</button>
       </details>
     </div>
   );

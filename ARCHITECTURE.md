@@ -54,6 +54,10 @@ public/sw.js             service worker: the app shell works offline, new versio
   was edited meanwhile says so instead of guessing. Codex cards do the same: they don't apply to an entry
   that no longer reads as it did, and Undo only takes back what the card changed. The Codex editor keeps the
   fields you changed and says when the entry changed underneath them.
+- **One Story helper instead of three.** Story setup, Plot ideas and Codex editor became one Helper; their ids stay in
+  `BUILTIN_HELPERS` as `place: 'old'`, listed only where a story has a chat with one or you had edited it. It answers
+  without thinking first (`quick`), because its instructions make it go through the notes entry by entry instead, which
+  found the same mistakes in a fraction of the time. Its tap-to-fill requests are in `features/helperStarters`.
 - **The Helper speaks a text protocol**, not native tool calls: its reply ends with a ```changes JSON block.
   Works with any model, has no step limit, and every change is reviewable.
 - **Roleplay state lives in the replies.** A reply ends with ```INFO and ```CHOICES blocks, asked for at the very end

@@ -21,6 +21,7 @@ import { jobRunning, makeRoomForStory, sleep, storyStarted } from '../ai/jobs';
 import { STARTER_STYLES } from '../features/starters';
 
 type Panel = 'none' | 'chat-settings';
+export type LibraryTab = 'codex' | 'styles' | 'notes' | 'helpers';
 export type PanelTab = 'setup' | 'roleplay' | 'codex' | 'helper' | 'filter' | 'suggestions';
 export type SettingsTab = 'providers' | 'models' | 'presets' | 'general' | 'data';
 
@@ -51,6 +52,8 @@ interface State {
   settingsTab: SettingsTab;
   contextOpen: boolean;
   libraryOpen: boolean;
+  /** The tab the Library opens on. */
+  libraryTab?: LibraryTab;
   /** Full-screen reading: sidebars and panel hidden. */
   focus: boolean;
   /** Helper shown in the Helper tab. */
@@ -1192,7 +1195,7 @@ export const ui = {
   openSettings: (open: boolean, tab: SettingsTab = 'providers') => set({ settingsOpen: open, settingsTab: tab }),
   setSettingsTab: (tab: SettingsTab) => set({ settingsTab: tab }),
   openContext: (open: boolean) => set({ contextOpen: open }),
-  openLibrary: (open: boolean) => set({ libraryOpen: open, sidebarOpen: false }),
+  openLibrary: (open: boolean, tab?: LibraryTab) => set({ libraryOpen: open, libraryTab: tab, sidebarOpen: false }),
   clearError: () => set({ error: undefined }),
   openRewrite: (t?: RewriteTarget) => set({ rewriteTarget: t }),
   openRetcon: (o?: { fromId?: string }) => set({ retconOpen: o }),

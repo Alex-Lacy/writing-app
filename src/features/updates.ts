@@ -121,6 +121,8 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
   const pendingNames = new Set(s.suggestions.filter((x) => x.chatId === chat.id && x.status === 'pending' && x.target.kind === 'codex-add').map((x) => (x.target as { entry: { name: string } }).entry.name.toLowerCase()));
   const out: NewSuggestion[] = [];
   const list = Array.isArray(props) ? props : [];
+  // Accepting a new module switches it on too, so a style-on beside it is already covered.
+  const adding = new Set(list.flatMap((p) => (p?.type === 'style-add' && typeof p.name === 'string' ? [p.name.trim().toLowerCase()] : [])));
   // Read once and first: endings in the same reply may name new stats, whichever comes first.
   const statsProp = list.find((p) => p?.type === 'stats') as { stats: unknown } | undefined;
   const newStats: RpStat[] | undefined = statsProp && readStats(statsProp.stats, chat.roleplay?.stats);
@@ -189,7 +191,7 @@ export function toSuggestions(chat: Chat, props: Proposal[], source: Suggestion[
     } else if ((p.type === 'style-edit' || p.type === 'style-on' || p.type === 'style-off') && p.style) {
       const mod = (s.settings.styles ?? []).find((m) => m.name.trim().toLowerCase() === p.style.trim().toLowerCase());
       if (!mod) {
-        skip(`a change to the Style module "${p.style}", which isn't in the Library`);
+        if (p.type !== 'style-on' || !adding.has(p.style.trim().toLowerCase())) skip(`a change to the Style module "${p.style}", which isn't in the Library`);
         continue;
       }
       if (p.type === 'style-edit' && p.text && p.text.trim() !== mod.text.trim()) out.push({ source, target: { kind: 'style-edit', styleId: mod.id, name: mod.name }, before: mod.text, after: p.text, reason: p.reason });

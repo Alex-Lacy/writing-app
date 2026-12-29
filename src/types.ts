@@ -327,6 +327,10 @@ export interface HelperDef {
   roleplay?: boolean;
   /** May look things up (wikis, and the web if set up). */
   research?: boolean;
+  /** Answers straight away unless you switch thinking on (thinking makes it several times slower). */
+  quick?: boolean;
+  /** 'library': opened from the Library, not listed in every story. 'old': became part of another Helper; listed only where a story has a chat with it. */
+  place?: 'library' | 'old';
 }
 
 export interface HelperMessage {

@@ -19,7 +19,7 @@ await p.locator('.remote-row button').nth(0).click();
 await p.locator('.modal-head .icon').click();
 await p.getByRole('button', { name: '+ New story' }).dispatchEvent('click');
 await p.waitForTimeout(800);
-await p.evaluate(async () => (await import('/src/store/store.ts')).ui.openHelper('helper-codex'));
+await p.evaluate(async () => (await import('/src/store/store.ts')).ui.openHelper('helper-story'));
 const sent = [];
 p.on('request', (r) => { if (r.url().includes('/chat/completions')) { const j = JSON.parse(r.postData() || '{}'); sent.push({ msgs: j.messages.length, max: j.max_tokens }); } });
 // A long earlier conversation, then a message on a plan with a small window.

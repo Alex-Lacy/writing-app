@@ -8,6 +8,9 @@ import { estimateTokens } from '../context/tokens';
 import { CUT_SHORT, friendlyError, streamChat, type ProviderError, type WireMessage } from '../providers/openai';
 
 const RETRY_WAITS = [5000, 10000, 20000, 30000];
+/** A job you're waiting for keeps trying a busy plan this many more times, this far apart (about five minutes). */
+const PATIENT_TRIES = 15;
+const PATIENT_WAIT = 20000;
 import { RECOMMENDED_FEATHERLESS } from '../providers/recommended';
 import { creditsGone, isFeatherless, isPayg, priceOf, requestCost, tokenCost } from '../providers/billing';
 import type { Chat, Job, ModelEntry, ProviderConfig, TokenPrice } from '../types';
@@ -414,12 +417,14 @@ export function runJob(o: RunJobOptions): Promise<JobResult> {
           const busy = (e as ProviderError).status === 429 || e instanceof TypeError;
           // Out of credits: waiting won't help, so say so at once.
           if (!abort.signal.aborted && (await creditsGone(e, m.provider))) throw keep(new Error(friendlyError({ status: 402 }, m.provider.name)));
-          if (!busy || text || attempt >= RETRY_WAITS.length || abort.signal.aborted) throw keep(e);
+          // Background jobs run again after a later reply; one you asked for waits its turn.
+          const patient = (e as ProviderError).status === 429 && (o.watched || !BACKGROUND.includes(o.job));
+          if (!busy || text || attempt >= RETRY_WAITS.length + (patient ? PATIENT_TRIES : 0) || abort.signal.aborted) throw keep(e);
           // The next try thinks afresh: what this one thought was counted above, and isn't shown twice.
           reasoning = '';
           if (!alongside) running = undefined;
           o.onProgress?.({ phase: 'busy', reasoning: reasoning.length });
-          await sleep(RETRY_WAITS[attempt++], abort.signal);
+          await sleep(RETRY_WAITS[attempt++] ?? PATIENT_WAIT, abort.signal);
           if (!alongside) await waitForStoryReply(abort.signal);
           // Stopped while it waited to try again: don't send the request after all.
           if (abort.signal.aborted) throw keep(stopped());

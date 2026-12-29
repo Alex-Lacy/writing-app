@@ -4,19 +4,17 @@ import { incomplete, runJob } from '../ai/jobs';
 import { estimateTokens } from '../context/tokens';
 import { reminderText } from '../context/codex';
 import { BUILTIN_HELPERS } from '../features/starters';
-import { helpersList } from '../features/helper';
+import { helpersList, isOldHelper } from '../features/helper';
 import { uid } from '../lib/id';
 import { deleteSharedBook, newSharedBook, putBook } from '../store/codexStore';
-import { currentChat, saveSettings, ui, useStore } from '../store/store';
+import { currentChat, saveSettings, ui, useStore, type LibraryTab } from '../store/store';
 import type { CodexBook, HelperDef, StyleModule } from '../types';
 import { CodexEditor } from './panel/CodexEditor';
 import { Scrim } from './Scrim';
 
-type Tab = 'codex' | 'styles' | 'notes' | 'helpers';
-
 /** Things shared across stories: Codex books, Style modules, Global notes, Helpers. */
 export function LibraryModal() {
-  const [tab, setTab] = useState<Tab>('codex');
+  const [tab, setTab] = useState<LibraryTab>(useStore.getState().libraryTab ?? 'codex');
   const close = () => ui.openLibrary(false);
   return (
     <Scrim close={close}>
@@ -26,7 +24,7 @@ export function LibraryModal() {
           <button className="icon" onClick={close}>✕</button>
         </header>
         <div className="tabs">
-          {([['codex', 'Codex books'], ['styles', 'Style modules'], ['notes', 'Global notes'], ['helpers', 'Helpers']] as [Tab, string][]).map(([t, l]) => (
+          {([['codex', 'Codex books'], ['styles', 'Style modules'], ['notes', 'Global notes'], ['helpers', 'Helpers']] as [LibraryTab, string][]).map(([t, l]) => (
             <button key={t} className={tab === t ? 'tab active' : 'tab'} onClick={() => setTab(t)}>{l}</button>
           ))}
         </div>
@@ -148,7 +146,7 @@ function Styles() {
     <>
       <p className="muted small">
         Reusable instructions about <i>how</i> to write: voice, vocabulary, typography, pacing. Switch them on per story in
-        its Setup tab; they're sent right after Background. The Style editor Helper can write, split or condense them for you.
+        its Setup tab; they're sent right after Background. The Style editor can write, split or condense them for you; it opens beside your story.
       </p>
       <button className="small" onClick={() => { const m = { id: uid(), name: 'New module', text: '' }; void save([...styles, m]); edit(m); }}>+ New module</button>
       {styles.map((m) => (
@@ -194,7 +192,7 @@ function Styles() {
           )}
         </div>
       ))}
-      <button className="small ghost" onClick={() => { close(); if (chat) ui.openHelper('helper-style'); }} hidden={!chat}>Ask the Style editor Helper</button>
+      <button className="small ghost" onClick={() => { close(); if (chat) ui.openHelper('helper-style'); }} hidden={!chat}>Ask the Style editor</button>
     </>
   );
   function close() { ui.openLibrary(false); }
@@ -216,7 +214,7 @@ function Notes() {
 }
 
 function Helpers() {
-  const list = helpersList();
+  const list = helpersList().filter((h) => !isOldHelper(h));
   const mine = useStore((s) => s.settings.helpers) ?? [];
   const [open, setOpen] = useState<string>();
   const [draft, setDraft] = useState<HelperDef>();

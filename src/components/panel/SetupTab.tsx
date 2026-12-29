@@ -28,7 +28,7 @@ function StyleToggles() {
           {m.name} <span className="muted">~{estimateTokens(m.text)} tokens{m.remind ? ', reminded near the reply' : ''}</span>
         </label>
       ))}
-      <button className="small ghost" onClick={() => ui.openLibrary(true)}>Edit in the Library</button>
+      <button className="small ghost" onClick={() => ui.openLibrary(true, 'styles')}>Edit in the Library</button>
     </section>
   );
 }

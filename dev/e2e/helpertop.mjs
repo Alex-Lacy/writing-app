@@ -12,7 +12,7 @@ for (const [name, opts] of [['desktop', { viewport: { width: 1280, height: 700 }
   await p.waitForTimeout(200);
   const top = await p.locator('.helper').boundingBox(), sel = await p.locator('.helper-top .row select').boundingBox();
   console.log(name, 'scrolled', await p.locator('.helper').evaluate((h) => h.scrollTop), '| picker at', Math.round(sel.y - top.y), 'px from top, visible:', sel.y >= top.y - 1);
-  await p.locator('.helper-top .row select').selectOption('helper-plot');
+  await p.locator('.helper-top .row select').selectOption('helper-canon');
   console.log(name, 'switched to', await p.locator('.helper-top .row select').inputValue());
   await p.screenshot({ path: `/tmp/top-${name}.png` });
   await p.close();

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { answerFromThinking, askHelper, clearThread, helperThinks, deleteHelperMessage, editHelperMessage, helpersFor, retryHelper, stopHelper } from '../../features/helper';
+import { answerFromThinking, askHelper, clearThread, helperThinks, deleteHelperMessage, editHelperMessage, helpersFor, isOldHelper, retryHelper, stopHelper } from '../../features/helper';
 import { renderMarkdown } from '../../lib/markdown';
 import { currentChat, saved, saveSettings, ui, updateChat, useStore } from '../../store/store';
 import type { Chat } from '../../types';
@@ -8,6 +8,8 @@ import { SuggestionCard } from './SuggestionCard';
 import { useStickyScroll } from '../useStickyScroll';
 import { useDraft } from '../useDraft';
 import { useHelperContext } from '../../features/helperContext';
+import { startersFor, withStarter } from '../../features/helperStarters';
+import { codexBooksFor } from '../../store/store';
 import type { BudgetResult } from '../../ai/budget';
 import { accept } from '../../store/suggestions';
 import type { HelperMessage } from '../../types';
@@ -19,16 +21,21 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
   const threads = useStore((s) => s.helperThreads);
   const suggestions = useStore((s) => s.suggestions);
   const hasStory = useStore((s) => s.messages.length > 0);
+  const written = useStore((s) => s.messages.some((m) => m.role === 'assistant'));
   const box = useRef<HTMLTextAreaElement>(null);
   // Same rule as the story box: Enter sends on a keyboard (if that setting is on), but on touch screens it's a new line.
   const enterSends = useStore((s) => s.settings.enterToSend) && !(typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches);
   const anyLive = useStore((s) => s.helperLive);
   const seen = useHelperContext((s) => s.last);
-  const helpers = helpersFor(!!chat?.roleplay?.on);
   const fresh = !hasStory && !chat?.writing.background.trim();
   // Each story remembers the Helper you last used with it, through reloads.
   const last = chat ? saved(`lastHelper:${chat.id}`) : undefined;
-  const helper = helpers.find((h) => h.id === last) ?? helpers.find((h) => h.id === chosen) ?? helpers.find((h) => h.id === (chat?.roleplay?.on ? 'helper-gm' : fresh ? 'helper-new-story' : 'helper-setup'))!;
+  // Helpers no longer listed in every story still are where this story has a chat with one.
+  const helpers = helpersFor(!!chat?.roleplay?.on, [
+    ...threads.filter((t) => t.chatId === chat?.id && t.messages.length).map((t) => t.helperId),
+    ...(last === 'helper-style' ? [last] : []),
+  ]);
+  const helper = helpers.find((h) => h.id === last) ?? helpers.find((h) => h.id === chosen) ?? helpers.find((h) => h.id === (chat?.roleplay?.on ? 'helper-gm' : fresh ? 'helper-new-story' : 'helper-story'))!;
   const picked = useStore((s) => s.settings.helperModels?.[helper.id]);
   const models = useStore((s) => s.models);
   const defaultName = jobModelName('helper', chat);
@@ -86,13 +93,24 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
     requestAnimationFrame(() => box.current?.focus());
   };
   const count = thread?.messages.length ?? 0;
+  const starters = helper.id === 'helper-story'
+    ? startersFor({
+        written, codexEntries: codexBooksFor(chat).reduce((n, b) => n + b.entries.length, 0),
+        background: !!chat.writing.background.trim(), outline: !!chat.outline?.text.trim(),
+      })
+    : [];
+  const fill = (x: (typeof starters)[number]) => {
+    const next = withStarter(text, x, starters);
+    setText(next);
+    requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(next.length, next.length); });
+  };
 
   return (
     <div className={`panel-body helper${popped ? ' popped' : ''}`} ref={scroll.ref} onScroll={scroll.onScroll}>
       <div className="helper-top">
         <div className="row">
           <select value={helper.id} onChange={(e) => ui.openHelper(e.target.value)}>
-            {helpers.map((h) => <option key={h.id} value={h.id}>{h.name}</option>)}
+            {helpers.map((h) => <option key={h.id} value={h.id}>{h.name}{isOldHelper(h) ? ' (earlier chat)' : ''}</option>)}
           </select>
           <span className="spacer" />
           {popped
@@ -116,6 +134,9 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
       <p className="muted small">
         {helper.blurb} It sees this story's setup and recent text, and suggests changes for you to accept.
       </p>
+      {isOldHelper(helper) && (
+        <p className="muted small">This chat is kept as it was. <button className="link small" onClick={() => ui.openHelper('helper-story')}>Go to the Story helper</button></p>
+      )}
       {helper.research && <StoryWikis chat={chat} />}
       {seen && seen.chatId === chat.id && seen.helperId === helper.id && <HelperSees b={seen} />}
       <div className="helper-log">
@@ -154,6 +175,9 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
                 <button className="ghost" onClick={() => void deleteHelperMessage(chat.id, helper.id, i)}>Delete</button>
               </div>
             )}
+            {m.role === 'assistant' && helper.id === 'helper-story' && /style modules?\b/i.test(m.content) && (
+              <button className="link small" onClick={() => ui.openLibrary(true, 'styles')}>Open Style modules in the Library</button>
+            )}
             {m.suggestionIds?.map((id) => {
               const x = suggestions.find((s) => s.id === id);
               return x ? <SuggestionCard key={id} x={x} hideSource /> : null;
@@ -180,6 +204,11 @@ export function HelperTab({ popped = false }: { popped?: boolean }) {
       <div className="helper-input">
         {scroll.away && <button className="jump-latest" onClick={scroll.jump}>{live !== undefined ? '↓ Follow the reply' : '↓ Latest'}</button>}
         <div className="helper-grip" onPointerDown={grip} onDoubleClick={autoSize} title="Drag to resize the message box. Double-click to size it automatically." />
+        {starters.length > 0 && live === undefined && (
+          <div className="helper-starters" role="group" aria-label="Things to ask">
+            {starters.map((x) => <button key={x.label} className="small" onClick={() => fill(x)} title="Puts this in the box, to change or send">{x.label}</button>)}
+          </div>
+        )}
         <textarea
           ref={box}
           rows={2}

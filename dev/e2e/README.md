@@ -13,6 +13,7 @@ Set `CHROME` to your Chrome or Chromium binary if it isn't `/usr/bin/google-chro
 - `prices.mjs`: paying per token, the big jobs show about what they cost before they start, and Proofread checks short messages with the reply after them (needs no mock server)
 - `restore.mjs`: restoring a backup asks first and can be undone; a Codex entry changed while you were editing it says so (needs no mock server)
 - `twotabs.mjs`: the app open in a second tab says so instead of overwriting the first, and "Use it here" hands over with nothing lost
+- `storyhelper.mjs`: the Story helper's requests to tap, earlier chats with the Helpers it replaced, and the Style editor from the Library (needs no mock server)
 - `roleplay.mjs`: Roleplay mode: set up a game and character, play from suggested actions, missing blocks written after, correct the status, reach and play an ending
 - `attach.mjs`: image and text-file attachments
 - `thinkout.mjs`: a Helper that runs out of room while thinking keeps its thinking and can answer from it; Stop keeps it too

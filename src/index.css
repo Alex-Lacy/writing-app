@@ -425,6 +425,9 @@ details.section > summary { cursor: pointer; padding: 4px 0; }
 .helper-grip { flex-basis: 100%; height: 8px; margin: -4px 0 0; cursor: ns-resize; position: relative; touch-action: none; }
 .helper-grip::before { content: ''; position: absolute; left: 50%; top: 2px; width: 36px; height: 4px; margin-left: -18px; border-radius: 2px; background: var(--line); }
 .helper-grip:hover::before { background: var(--muted); }
+.helper-starters { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; }
+.helper-starters button { border-radius: 999px; }
+@media (max-width: 860px) { .helper-starters button:nth-child(n + 4) { display: none; } .helper-starters button { min-height: 44px; padding: 2px 12px; } }
 .helper-scrim { padding-top: 3dvh; background: rgba(0,0,0,.35); }
 .helper-window { width: min(1100px, 96vw); height: 92dvh; max-height: 92dvh; }
 .helper-window .helper { min-height: 0; }

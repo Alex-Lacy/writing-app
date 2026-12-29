@@ -20,13 +20,13 @@ await p.locator('.remote-row button').nth(0).click();
 await p.locator('.modal-head .icon').click();
 await p.getByRole('button', { name: '+ New story' }).dispatchEvent('click');
 // New story opens its own Helper a moment later; make the model think-optional and switch to the
-// Codex editor until both stick.
+// Canon update until both stick.
 await p.waitForFunction(async () => {
   const st = await import('/src/store/store.ts');
   const s = st.useStore.getState();
   for (const m of s.models) if (m.thinking !== 'optional') await st.upsertModel({ ...m, thinking: 'optional' });
-  if (document.querySelector('.helper-top select')?.value !== 'helper-codex') st.ui.openHelper('helper-codex');
-  return s.models.length > 0 && s.models.every((m) => m.thinking === 'optional') && document.querySelector('.helper-top select')?.value === 'helper-codex' && document.querySelector('.helper-think')?.value === 'on';
+  if (document.querySelector('.helper-top select')?.value !== 'helper-canon') st.ui.openHelper('helper-canon');
+  return s.models.length > 0 && s.models.every((m) => m.thinking === 'optional') && document.querySelector('.helper-top select')?.value === 'helper-canon' && document.querySelector('.helper-think')?.value === 'on';
 }, null, { polling: 500, timeout: 15000 });
 await p.waitForTimeout(1500);
 const sent = [];

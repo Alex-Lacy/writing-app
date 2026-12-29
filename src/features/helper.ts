@@ -23,9 +23,17 @@ export function helpersList(): HelperDef[] {
   return [...BUILTIN_HELPERS.map((b) => ({ ...b, ...mine.find((m) => m.id === b.id) })), ...mine.filter((m) => !BUILTIN_HELPERS.some((b) => b.id === m.id))];
 }
 
-/** The Helpers to offer for a story: the roleplay ones come first in a game, and only there. */
-export function helpersFor(roleplay: boolean): HelperDef[] {
-  const all = helpersList();
+/** Whether you've edited this built-in Helper. */
+const edited = (id: string) => !!useStore.getState().settings.helpers?.some((m) => m.id === id);
+/** A Helper that became part of another one, unless you had made it your own by editing it. */
+export const isOldHelper = (h: HelperDef) => h.place === 'old' && !edited(h.id);
+
+/**
+ * The Helpers to offer for a story: the roleplay ones come first in a game, and only there. Old and
+ * Library ones are left out unless `keep` names them (this story has a chat with one, or it's open).
+ */
+export function helpersFor(roleplay: boolean, keep: string[] = []): HelperDef[] {
+  const all = helpersList().filter((h) => keep.includes(h.id) || (h.place !== 'library' && !isOldHelper(h)));
   return roleplay ? [...all.filter((h) => h.roleplay), ...all.filter((h) => !h.roleplay)] : all.filter((h) => !h.roleplay);
 }
 
@@ -305,9 +313,9 @@ async function keepThinking(chatId: string, helperId: string, text: string, reas
 }
 
 /** Whether a Helper thinks first (on models where that's optional): your choice, else on with the
- * Helper's default model and off with one you picked (usually picked for speed). */
+ * Helper's default model and off with one you picked (usually picked for speed), and off for a Helper marked quick. */
 export function helperThinks(helperId: string): boolean {
   const st = useStore.getState().settings;
   const set = st.helperThinking?.[helperId];
-  return set ? set === 'on' : !st.helperModels?.[helperId];
+  return set ? set === 'on' : !st.helperModels?.[helperId] && !helpersList().find((h) => h.id === helperId)?.quick;
 }
