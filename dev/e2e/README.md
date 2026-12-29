@@ -22,6 +22,7 @@ Set `CHROME` to your Chrome or Chromium binary if it isn't `/usr/bin/google-chro
 - `knockstale.mjs`: "Sync now" still works when an earlier sync request is left waiting at the relay
 - `mobile.mjs`: phone layout screenshots
 - `phonebox.mjs`: the phone message box goes full width in use and still works at 200% zoom; ⋯ opens in view; ▤ reopens the last tab; 44px buttons; Setup contrast in every theme
+- `storyroom.mjs`: the story list folds away beside an open panel and comes back; title, model and the nearly-full warning in the top bar; jobs on their own line on phones; the Helper's answer readable at 200% zoom and sideways
 - `stall.mjs`: a reply that goes silent with the app in front is picked up after two minutes (takes about two and a half)
 - `background.mjs`: a reply whose connection is cut or left hanging (phone switching apps) picks up where it stopped; folding the message box on phones
 - `cutshort.mjs`: windows stay open when a text selection ends outside them, Escape closes them; a reply whose stream closes early is marked and Continue picks it up

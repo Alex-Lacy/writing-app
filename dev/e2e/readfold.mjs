@@ -76,7 +76,10 @@ await p.locator('.composer textarea').fill('');
 await p.locator('.composer textarea').blur();
 await swipe(-500);
 ok('empty again, it folds', !(await shown()));
+// Let the glide end first: while the story still moves, the browser takes a tap as "stop".
+await p.locator('.messages').evaluate(async (e) => { for (let was = -1; was !== e.scrollTop;) { was = e.scrollTop; await new Promise((r) => setTimeout(r, 150)); } });
 await p.locator('.composer-unfold').tap();
+await p.waitForTimeout(150);
 ok('✎ brings it back mid-story', await shown());
 await p.reload();
 await p.waitForSelector('.msg-assistant');

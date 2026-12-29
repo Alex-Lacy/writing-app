@@ -1,6 +1,7 @@
 import { useDeferredValue, useMemo } from 'react';
 import { findModel, selectChat, replyReserve, saveSettings, previewFor, contextLimitFor, currentChat, modelLabel, ui, updateChat, useStore } from '../store/store';
 import { isPayg, priceLabel, priceOf } from '../providers/billing';
+import { SUMMARY_TRIGGER } from '../features/summary';
 import { stopJob } from '../ai/jobs';
 
 /** Opens a Helper's conversation, switching story first if it belongs to another. */
@@ -25,7 +26,7 @@ export function TopBar() {
 
   // Deferred: typing in Setup shouldn't wait for a context rebuild on every key.
   const lazyChat = useDeferredValue(chat);
-  const stats = useMemo(() => (lazyChat && !streaming ? previewFor(lazyChat, messages) : undefined), [lazyChat, messages, streaming]);
+  const stats = useMemo(() => (lazyChat && !streaming ? previewFor(lazyChat, messages) : undefined), [lazyChat, messages, streaming, limit]); // eslint-disable-line react-hooks/exhaustive-deps
   const used = stats ? stats.tokens.total : 0;
   const pct = Math.min(100, Math.round((used / Math.max(1, limit)) * 100));
   const sorted = [...models].sort((a, b) => modelLabel(a).localeCompare(modelLabel(b)));
@@ -34,46 +35,58 @@ export function TopBar() {
     const price = isPayg(providers.find((p) => p.id === m.providerId)) ? priceOf(m) : undefined;
     return price ? ` (${priceLabel(price)})` : '';
   };
+  // The same point at which Auto-summary steps in.
+  const dropped = stats?.droppedIds.length ?? 0;
+  const share = stats ? stats.tokens.total / Math.max(1, stats.tokens.budget) : 0;
+  const warn = dropped > 0 || share > SUMMARY_TRIGGER;
   const value = (findModel(chat?.modelKey, models) ?? findModel(defaultKey, models))?.key ?? '';
+  const model = models.find((m) => m.key === value);
+  const modelName = model ? modelLabel(model) + priceTag(model) : 'Choose a model…';
 
   return (
     <header className="topbar">
       <button className="icon menu" onClick={() => ui.toggleSidebar()} title="Show or hide the story list">☰</button>
-      <select
-        className="model-picker"
-        value={models.some((m) => m.key === value) ? value : ''}
-        onChange={(e) => {
-          if (e.target.value === '__manage') return ui.openSettings(true, 'models');
-          if (chat) updateChat({ modelKey: e.target.value });
-          else saveSettings({ defaultModelKey: e.target.value });
-        }}
-      >
-        {!models.some((m) => m.key === value) && <option value="">Choose a model…</option>}
-        {sorted.map((m) => (
-          <option key={m.key} value={m.key}>{modelLabel(m)}{priceTag(m)}</option>
-        ))}
-        <option value="__manage">＋ Add / manage models…</option>
-      </select>
+      {/* The picker lies over both lines, so one tap anywhere on them opens it. */}
+      <div className="story-head">
+        <span className="story-title" title={chat?.title}>{chat?.title || 'New story'}</span>
+        <span className="model-name" aria-hidden="true"><span>{modelName}</span> ▾</span>
+        <select
+          className="model-picker"
+          aria-label="Model"
+          title={`Model: ${modelName}. Choose another.`}
+          value={models.some((m) => m.key === value) ? value : ''}
+          onChange={(e) => {
+            if (e.target.value === '__manage') return ui.openSettings(true, 'models');
+            if (chat) updateChat({ modelKey: e.target.value });
+            else saveSettings({ defaultModelKey: e.target.value });
+          }}
+        >
+          {!models.some((m) => m.key === value) && <option value="">Choose a model…</option>}
+          {sorted.map((m) => (
+            <option key={m.key} value={m.key}>{modelLabel(m)}{priceTag(m)}</option>
+          ))}
+          <option value="__manage">＋ Add / manage models…</option>
+        </select>
+      </div>
       <div className="spacer" />
       {chat && (
-        <div
-          className={`meter${stats?.droppedIds.length ? ' warn' : ''}`}
-          title={`~${used.toLocaleString()} prompt tokens + ${replyReserve(chat)} kept for the reply, of ${limit.toLocaleString()}${stats?.droppedIds.length ? `. ${stats.droppedIds.length} older messages don't fit.` : ''}`}
+        <button
+          className={`meter${warn ? ' warn' : ''}`}
+          title={`~${used.toLocaleString()} prompt tokens + ${replyReserve(chat)} kept for the reply, of ${limit.toLocaleString()}${dropped ? `. ${dropped} older messages don't fit.` : ''}. Click to see what gets sent.`}
           onClick={() => ui.openContext(true)}
         >
-          <div className="meter-bar"><div style={{ width: `${pct}%` }} /></div>
-          <span>{(used / 1000).toFixed(1)}k/{Math.round(limit / 1000)}k</span>
-        </div>
-      )}
-      {chat && (
-        <button className={`toggle small${chat.autoSummary !== false ? ' on' : ''}`} onClick={() => updateChat({ autoSummary: chat.autoSummary === false })} title="Auto-summary: when the story nears the context limit, older messages are summarised so nothing important falls out. Click to switch.">
-          Σ<span className="label"> Auto-summary {chat.autoSummary !== false ? 'on' : 'off'}</span>
+          <span className="meter-bar"><span style={{ width: `${pct}%` }} /></span>
+          <span>{dropped ? '⚠ Full' : warn ? `⚠ ${Math.round(share * 100)}% full` : `${(used / 1000).toFixed(1)}k/${Math.round(limit / 1000)}k`}</span>
         </button>
       )}
-      {jobs.length > 0 && <span className={`jobs muted small${helperLive ? ' link' : ''}`} title={jobs.map((j) => j.label).join(', ')} onClick={helperLive ? () => openHelperAt(helperLive) : undefined}>⟳ {jobs[0].label}…</span>}
-      {jobs.length > 0 && <button className="icon small job-stop" onClick={() => stopJob(jobs[0].id)} title={`Stop: ${jobs[0].label}`} aria-label="Stop this job">■</button>}
-      {helperLive && !jobs.length && <button className="jobs small ghost" onClick={() => openHelperAt(helperLive)}>{helperLive.error ? '⚠ Helper failed' : '⟳ Helper is waiting…'}</button>}
-      {helperDone && !helperLive && <button className="jobs small ghost done" onClick={() => openHelperAt(helperDone)} title="Open the Helper's reply">● Helper replied</button>}
+      {(jobs.length > 0 || helperLive || helperDone) && (
+        <div className="topbar-jobs">
+          {jobs.length > 0 && <span className={`jobs muted small${helperLive ? ' link' : ''}`} title={jobs.map((j) => j.label).join(', ')} onClick={helperLive ? () => openHelperAt(helperLive) : undefined}>⟳ {jobs[0].label}…</span>}
+          {jobs.length > 0 && <button className="icon small job-stop" onClick={() => stopJob(jobs[0].id)} title={`Stop: ${jobs[0].label}`} aria-label="Stop this job">■</button>}
+          {helperLive && !jobs.length && <button className="jobs small ghost" onClick={() => openHelperAt(helperLive)}>{helperLive.error ? '⚠ Helper failed' : '⟳ Helper is waiting…'}</button>}
+          {helperDone && !helperLive && <button className="jobs small ghost done" onClick={() => openHelperAt(helperDone)} title="Open the Helper's reply">● Helper replied</button>}
+        </div>
+      )}
       <button className="icon" onClick={() => ui.setFocus(true)} title="Full-screen reading: hide everything but the story (Esc to leave)">⤢</button>
       {chat && (
         <button className={`icon panel-btn${panel === 'chat-settings' ? ' active' : ''}`} onClick={() => ui.toggleStoryPanel()} title={`Story panel: setup, Codex, Helper, suggestions${pending ? ` (${pending} suggestion${pending === 1 ? '' : 's'} to review)` : ''}`}>

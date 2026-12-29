@@ -1,3 +1,4 @@
+import { roomFor } from '../lib/room';
 import { create } from 'zustand';
 import { normalizeChat, normalizeWriting, repo, uncovered } from '../db/db';
 import { buildContext, textOf, writingBlocks, type BuildResult, type HistoryItem } from '../context/build';
@@ -1156,10 +1157,14 @@ export async function insertMessage(role: Message['role'], content: string, atta
   await appendMessage(role, content, attachments);
 }
 
+/** How the window is shared between the story list, the story and the Story panel. */
+export const room = (s: State = get(), width = window.innerWidth) =>
+  roomFor({ width, panelOpen: s.panel !== 'none' && !s.focus && !!currentChat(s), panelWidth: s.settings.panelWidth, panelWide: s.settings.panelWide, sidebarHidden: s.settings.sidebarHidden });
+
 export const ui = {
   toggleSidebar: (open?: boolean) => {
-    // Phones: a drawer. Wider screens: show or hide the chat list column.
-    if (matchMedia('(max-width: 860px)').matches) set({ sidebarOpen: open ?? !get().sidebarOpen });
+    // Phones, and windows too narrow for the list beside the panel: a drawer. Otherwise show or hide the column.
+    if (matchMedia('(max-width: 860px)').matches || room().folded) set({ sidebarOpen: open ?? !get().sidebarOpen });
     else void saveSettings({ sidebarHidden: open === undefined ? !get().settings.sidebarHidden : !open });
   },
   setFocus: (on: boolean) => {
